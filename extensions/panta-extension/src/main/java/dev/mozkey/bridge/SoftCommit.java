@@ -492,6 +492,11 @@ public final class SoftCommit extends InputConnectionWrapper {
                 super.deleteSurroundingText(1, 0);
             }
             if (t.isEmpty()) {
+                // Move pending cursor reports (including the delete to cursor 0) into unreported
+                // so a slow/async editor's late selection(0, 0) is treated as pre-sentence rather
+                // than returning candStart=-1 to kill a sentence opened immediately after.
+                sentenceLeft();
+                expected.clear();
                 start = -1;
                 written = "";
                 if (beforeSentence != null) WordOffer.sentenceDropped();

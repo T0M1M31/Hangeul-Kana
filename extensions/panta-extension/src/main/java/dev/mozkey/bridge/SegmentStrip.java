@@ -812,7 +812,7 @@ public final class SegmentStrip {
 
     /** The sentence was committed or abandoned (any thread). */
     static void onSentenceClosed() {
-        DubeolsikOverlay.resetEngine();
+        DubeolsikOverlay.onSentenceClosed();
         scheduleSample(400);  // between sentences: catches a theme change for the next one
         main.post(() -> {
             main.removeCallbacksAndMessages(THREE_ZENZ_TOKEN);

@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.inputmethodservice.InputMethodService;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -13,6 +14,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.view.inputmethod.InputConnection;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 import java.util.ArrayDeque;
@@ -33,19 +35,27 @@ import java.util.WeakHashMap;
  * keyboard.
  *
  * Keeps Gboard's Japanese subtype (and thus Mozkey, Zenz, SoftCommit, SegmentStrip, GlassLayer,
- * and LongPress) active underneath. On the Japanese QWERTY kana page, hides the Latin letter
- * {@link TextView} inside each of the 26 letter keys (leaving Gboard's key shapes, themes, glass
- * refraction, sub-labels, and the dedicated {@code ー} key intact), draws the 2-beolsik Hangul
- * jamo in its place, and converts key taps via {@link DubeolsikEngine} into synthetic romaji
- * taps through {@link Glide#injectTaps}.
+ * and LongPress) active underneath. On the Japanese QWERTY kana page:
+ * - Hides the Latin letter {@link TextView} inside each of the 26 letter keys (leaving Gboard's
+ *   key shapes, themes, glass refraction, and sub-labels intact) and draws the 2-beolsik Hangul
+ *   jamo in its place.
+ * - Hides the 10th middle-row {@code ー} key and centers {@code a..l} (9 keys) under {@code q..p}
+ *   so the middle row matches Korean 2-beolsik geometry. Standalone {@code ㅡ} ({@code m}) injects
+ *   {@code ー} through the hidden {@code ー} key (or falls back to direct commitText if absent).
+ * - Converts key taps via {@link DubeolsikEngine} into serialized synthetic romaji taps through
+ *   {@link Glide#injectTaps}, with a brief settle gap after upgrade Backspaces so async/WebView
+ *   editors (such as OpenMausBot) do not lose the replacement character on the first letter.
  *
- * Automatically deactivates on the English page ({@code あa}), symbol/number pages, 12-key
- * keyboards, Korean/English subtypes, password fields, and inline Gboard editors.
+ * Automatically deactivates and restores all views on the English page ({@code あa}), symbol/number
+ * pages, 12-key keyboards, Korean/English subtypes, password fields, and inline Gboard editors.
  */
 final class DubeolsikOverlay {
     private static final String TAG = "MozkeyBridge";
     private static final int HALF_ASCII = 3;
     private static final int FULL_ASCII = 4;
+    private static final String MIDDLE_ROW = "asdfghjkl";
+    /** Settle delay (ms) between an upgrade Backspace and its replacement romaji taps. */
+    private static final long UPGRADE_SETTLE_MS = 28L;
 
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final DubeolsikEngine engine = new DubeolsikEngine();
@@ -61,6 +71,10 @@ final class DubeolsikOverlay {
     private static final Map<Character, RectF> keys = new HashMap<>();
     private static final Map<Character, LabelAnchor> anchors = new HashMap<>();
     private static final Set<TextView> hiddenViews = Collections.newSetFromMap(new WeakHashMap<>());
+    private static final Set<View> shiftedRowViews = Collections.newSetFromMap(new WeakHashMap<>());
+    private static View hiddenDashView;
+    private static RectF hiddenDashRect;
+    private static RectF dashTapRect;
     private static RectF backspace;
 
     // Active touch pointers on the 26 letter keys (pointerId -> lowercase qwerty letter).
@@ -69,6 +83,12 @@ final class DubeolsikOverlay {
     private static final List<Integer> downOrder = new ArrayList<>();
     // Pointers already committed (roll-over) or cancelled (off-key / Backspace absorbed / LongPress).
     private static final Set<Integer> swallowPointers = new HashSet<>();
+
+    // Serialized FIFO tap queue so upgrade BS + replacement romaji never reorder under fast typing.
+    private static final ArrayDeque<TapStep> tapQueue = new ArrayDeque<>();
+    private static boolean drainScheduled;
+    private static boolean upgradeInFlight;
+    private static final Runnable DRAIN = DubeolsikOverlay::drainNextStep;
 
     /** Measured position and style of one key's primary Latin TextView (or SoftKeyView fallback). */
     private static final class LabelAnchor {
@@ -89,6 +109,21 @@ final class DubeolsikOverlay {
             this.textColor = textColor;
             this.typeface = typeface;
             this.hidTextView = hidTextView;
+        }
+    }
+
+    /** One serialized synthetic injection step. */
+    private static final class TapStep {
+        final long delayMs;
+        final List<RectF> taps;
+        final boolean needsHiddenDash;
+        final String directFallback;
+
+        TapStep(long delayMs, List<RectF> taps, boolean needsHiddenDash, String directFallback) {
+            this.delayMs = delayMs;
+            this.taps = taps;
+            this.needsHiddenDash = needsHiddenDash;
+            this.directFallback = directFallback;
         }
     }
 
@@ -162,8 +197,18 @@ final class DubeolsikOverlay {
         return active;
     }
 
-    /** Resets pending 2-beolsik state (e.g. sentence closed, editor switched). Any thread. */
+    /** Hard reset on editor switch or deactivation. Any thread. */
     static void resetEngine() {
+        engine.reset();
+    }
+
+    /**
+     * Called from {@link SegmentStrip#onSentenceClosed()}. Ignores closes caused by our own
+     * in-flight upgrade Backspace (e.g. deleting the 1st char {@code っ}/{@code ん} before
+     * injecting its replacement) so multi-step states like {@code dh -> dhk} stay intact.
+     */
+    static void onSentenceClosed() {
+        if (Glide.isInjecting() || upgradeInFlight) return;
         engine.reset();
     }
 
@@ -180,6 +225,7 @@ final class DubeolsikOverlay {
 
     private static void deactivate() {
         boolean wasActive = active;
+        clearQueue();
         active = false;
         keys.clear();
         anchors.clear();
@@ -189,7 +235,26 @@ final class DubeolsikOverlay {
         swallowPointers.clear();
         engine.reset();
         restoreHiddenTextViews(null);
+        restoreMiddleRowLayout();
         if (wasActive && overlay != null) overlay.invalidate();
+    }
+
+    private static void clearQueue() {
+        main.removeCallbacks(DRAIN);
+        tapQueue.clear();
+        drainScheduled = false;
+        upgradeInFlight = false;
+    }
+
+    private static void flushQueueNow() {
+        if (tapQueue.isEmpty() && !drainScheduled) return;
+        main.removeCallbacks(DRAIN);
+        drainScheduled = false;
+        while (!tapQueue.isEmpty()) {
+            TapStep step = tapQueue.pollFirst();
+            executeStep(step);
+        }
+        upgradeInFlight = false;
     }
 
     private static void restoreHiddenTextViews(Set<TextView> keepHidden) {
@@ -209,6 +274,34 @@ final class DubeolsikOverlay {
         }
     }
 
+    private static void restoreMiddleRowLayout() {
+        boolean changed = false;
+        Iterator<View> it = shiftedRowViews.iterator();
+        while (it.hasNext()) {
+            View v = it.next();
+            if (v != null) {
+                try {
+                    if (Math.abs(v.getTranslationX()) > 0.1f) {
+                        v.setTranslationX(0f);
+                        changed = true;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            it.remove();
+        }
+        if (hiddenDashView != null) {
+            try {
+                hiddenDashView.setAlpha(1f);
+                hiddenDashView.setVisibility(View.VISIBLE);
+            } catch (Throwable ignored) {}
+            hiddenDashView = null;
+            changed = true;
+        }
+        hiddenDashRect = null;
+        dashTapRect = null;
+        if (changed) GlassLayer.changed();
+    }
+
     private static boolean eligible() {
         if (!enabled || frame == null || gboard == null || !frame.isAttachedToWindow()) return false;
         if (FitKeyboard.active()
@@ -224,23 +317,24 @@ final class DubeolsikOverlay {
     private static void update() {
         try {
             if (!eligible()) {
-                if (active || !hiddenViews.isEmpty()) deactivate();
+                if (active || !hiddenViews.isEmpty() || hiddenDashView != null || !shiftedRowViews.isEmpty()) {
+                    deactivate();
+                }
                 stale = true;
                 return;
             }
-            // Refresh scan whenever layout changed or overlay is not yet active.
             if (stale || !active) {
                 stale = false;
                 if (!scanAndApply()) {
-                    if (active || !hiddenViews.isEmpty()) deactivate();
+                    if (active || !hiddenViews.isEmpty() || hiddenDashView != null || !shiftedRowViews.isEmpty()) {
+                        deactivate();
+                    }
                     return;
                 }
                 active = true;
                 if (overlay != null) overlay.invalidate();
                 return;
             }
-            // Keep hidden TextViews hidden if Gboard re-bound alpha on redraw, and detect
-            // silent mode switches (e.g. English page / symbols) cleanly.
             if (!scanAndApply()) {
                 deactivate();
             }
@@ -251,8 +345,8 @@ final class DubeolsikOverlay {
     }
 
     /**
-     * Scans Gboard's current SoftKeyViews for a 26-letter Japanese QWERTY kana page.
-     * Returns true if valid and anchors/hidden TextViews were updated.
+     * Scans Gboard's current SoftKeyViews for a 26-letter Japanese QWERTY kana page, hides the
+     * 10th middle-row {@code ー} key to center {@code a..l} (9 keys), and updates label anchors.
      */
     private static boolean scanAndApply() {
         if (gboard == null || frame == null || !gboard.isAttachedToWindow()) return false;
@@ -270,7 +364,10 @@ final class DubeolsikOverlay {
 
         while (!todo.isEmpty()) {
             View v = todo.poll();
-            if (v.getVisibility() != View.VISIBLE || v.getWidth() <= 0 || v.getHeight() <= 0) continue;
+            if ((v.getVisibility() != View.VISIBLE && v != hiddenDashView)
+                    || v.getWidth() <= 0 || v.getHeight() <= 0) {
+                continue;
+            }
             String name = v.getClass().getSimpleName();
             if (name.equals("SoftKeyView") || (name.contains("Key") && !(v instanceof ViewGroup)
                     && v.getWidth() >= minW && v.getWidth() <= maxW
@@ -314,7 +411,8 @@ final class DubeolsikOverlay {
                 views.put(c, v);
             } else if (l.equals("ー") || l.equals("-") || l.contains("長音")) {
                 map.put('-', r);
-            } else if (l.contains("削除") || l.contains("delete") || l.contains("backspace")) {
+                views.put('-', v);
+            } else if (l.contains("削除") || l.contains("삭제") || l.contains("delete") || l.contains("backspace")) {
                 bs = r;
             }
         }
@@ -330,7 +428,7 @@ final class DubeolsikOverlay {
             if (!Glide.mayBeLetters(map, names)) return false;
             for (Map.Entry<Character, RectF> e : map.entrySet()) {
                 char c = e.getKey();
-                if (c >= 'a' && c <= 'z' && !views.containsKey(c)) {
+                if (!views.containsKey(c)) {
                     View v = rectToView.get(e.getValue());
                     if (v != null) views.put(c, v);
                 }
@@ -342,6 +440,9 @@ final class DubeolsikOverlay {
         }
         if (letterCount < 26) return false;
         if (bs == null) bs = rowEnd(rects, map.get('m'));
+
+        // Align middle row (a..l) to 9 centered keys by hiding the 10th `ー` key if present.
+        applyMiddleRowAlignment(map, views);
 
         keys.clear();
         keys.putAll(map);
@@ -394,6 +495,108 @@ final class DubeolsikOverlay {
         anchors.putAll(nextAnchors);
         if (changed && overlay != null) overlay.invalidate();
         return true;
+    }
+
+    /**
+     * When Gboard's Japanese QWERTY places {@code ー} as a 10th key to the right of {@code l},
+     * hides {@code ー} ({@code INVISIBLE} + {@code alpha=0}) and shifts {@code a..l} right by
+     * half a key width so the middle row centers cleanly under {@code q..p} like Korean 2-beolsik.
+     */
+    private static void applyMiddleRowAlignment(Map<Character, RectF> map, Map<Character, View> views) {
+        View dashView = views.get('-');
+        RectF dashRect = map.get('-');
+        RectF qRect = map.get('q');
+        RectF pRect = map.get('p');
+        RectF aRect = map.get('a');
+        RectF lRect = map.get('l');
+        View aView = views.get('a');
+        View lView = views.get('l');
+
+        boolean hasAllRow2 = dashView != null && dashRect != null
+            && qRect != null && pRect != null && aRect != null && lRect != null
+            && aView != null && lView != null;
+        if (hasAllRow2) {
+            for (int i = 0; i < MIDDLE_ROW.length(); i++) {
+                if (views.get(MIDDLE_ROW.charAt(i)) == null) {
+                    hasAllRow2 = false;
+                    break;
+                }
+            }
+        }
+
+        if (!hasAllRow2) {
+            if (hiddenDashView != null || !shiftedRowViews.isEmpty()) restoreMiddleRowLayout();
+            return;
+        }
+
+        float aUnshiftedLeft = aRect.left - aView.getTranslationX();
+        float lUnshiftedRight = lRect.right - lView.getTranslationX();
+        float dashUnshiftedLeft = dashRect.left - dashView.getTranslationX();
+        boolean dashOnMiddleRow = Math.abs(dashRect.centerY() - lRect.centerY()) < lRect.height() * 0.5f
+            && dashUnshiftedLeft >= lUnshiftedRight - dp(4);
+        if (!dashOnMiddleRow) {
+            if (hiddenDashView != null || !shiftedRowViews.isEmpty()) restoreMiddleRowLayout();
+            return;
+        }
+
+        float row1Center = (qRect.left + pRect.right) * 0.5f;
+        float row2UnshiftedCenter = (aUnshiftedLeft + lUnshiftedRight) * 0.5f;
+        float shiftX = row1Center - row2UnshiftedCenter;
+        if (shiftX <= dp(4) || shiftX >= lRect.width()) {
+            if (hiddenDashView != null || !shiftedRowViews.isEmpty()) restoreMiddleRowLayout();
+            return;
+        }
+
+        boolean layoutChanged = false;
+        if (hiddenDashView != null && hiddenDashView != dashView) {
+            try {
+                hiddenDashView.setAlpha(1f);
+                hiddenDashView.setVisibility(View.VISIBLE);
+            } catch (Throwable ignored) {}
+            layoutChanged = true;
+        }
+
+        Set<View> nextShifted = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (int i = 0; i < MIDDLE_ROW.length(); i++) {
+            char c = MIDDLE_ROW.charAt(i);
+            View v = views.get(c);
+            RectF r = map.get(c);
+            float oldTx = v.getTranslationX();
+            if (Math.abs(oldTx - shiftX) > 0.5f) {
+                v.setTranslationX(shiftX);
+                if (r != null) r.offset(shiftX - oldTx, 0f);
+                layoutChanged = true;
+            }
+            nextShifted.add(v);
+            shiftedRowViews.add(v);
+        }
+
+        // Restore any previously shifted view that is no longer part of row 2.
+        Iterator<View> it = shiftedRowViews.iterator();
+        while (it.hasNext()) {
+            View v = it.next();
+            if (v == null || !nextShifted.contains(v)) {
+                if (v != null) {
+                    try { v.setTranslationX(0f); } catch (Throwable ignored) {}
+                }
+                it.remove();
+            }
+        }
+
+        // Keep dashView unshifted at the right edge, invisible at rest, with a non-overlapping tap point.
+        if (Math.abs(dashView.getTranslationX()) > 0.1f) dashView.setTranslationX(0f);
+        if (dashView.getAlpha() > 0.01f) dashView.setAlpha(0f);
+        if (dashView.getVisibility() != View.INVISIBLE) {
+            dashView.setVisibility(View.INVISIBLE);
+            layoutChanged = true;
+        }
+        hiddenDashView = dashView;
+        hiddenDashRect = new RectF(dashRect);
+        float tapX = dashRect.left + dashRect.width() * 0.75f;
+        float tapY = dashRect.centerY();
+        dashTapRect = new RectF(tapX - 1f, tapY - 1f, tapX + 1f, tapY + 1f);
+
+        if (layoutChanged) GlassLayer.changed();
     }
 
     /** Finds the primary Latin letter TextView inside a SoftKeyView (ignoring small sub-hints). */
@@ -482,7 +685,7 @@ final class DubeolsikOverlay {
     // ------------------------------------------------------------------ touch handling
 
     /**
-     * Intercepts touches on the 26 letter keys (and absorbed Backspace taps) when active.
+     * Intercepts touches on the 26 letter keys (and absorbed Backspace/margin taps) when active.
      * Returns true if this touch was consumed by the 2-beolsik overlay.
      */
     static boolean onTouch(MotionEvent ev) {
@@ -518,7 +721,6 @@ final class DubeolsikOverlay {
                             redraw = true;
                         }
                     } else if (!nearKey(prev, x, y)) {
-                        // Finger slid well off the letter area: cancel this tap.
                         downKeys.remove(id);
                         downOrder.remove(Integer.valueOf(id));
                         swallowPointers.add(id);
@@ -557,6 +759,8 @@ final class DubeolsikOverlay {
 
     private static boolean handlePointerDown(int pid, float x, float y) {
         if (SegmentStrip.onStrip(x, y)) {
+            flushPendingRollover();
+            flushQueueNow();
             engine.reset();
             return false;
         }
@@ -579,9 +783,10 @@ final class DubeolsikOverlay {
             return true;
         }
 
-        // Backspace: cancel unemitted bare consonant silently; otherwise pass straight to Gboard.
+        // Backspace: cancel unemitted bare consonant silently; otherwise flush queue & pass to Gboard.
         if (backspace != null && backspace.contains(x, y)) {
             flushPendingRollover();
+            flushQueueNow();
             DubeolsikEngine.Action act = engine.backspace();
             if (act.consumed) {
                 swallowPointers.add(pid);
@@ -590,9 +795,16 @@ final class DubeolsikOverlay {
             return false;
         }
 
-        // Any other key (Space, Enter, ー, あa, ?123, punctuation, globe, Shift):
-        // commit/reset state and pass through untouched.
+        // Empty right margin left by the hidden `ー` key: swallow so stray taps never fire `ー`.
+        if (hiddenDashRect != null && hiddenDashRect.contains(x, y)) {
+            swallowPointers.add(pid);
+            return true;
+        }
+
+        // Any other key (Space, Enter, あa, ?123, punctuation, globe, Shift):
+        // flush queued taps first so order is preserved, then reset state and pass through.
         flushPendingRollover();
+        flushQueueNow();
         engine.reset();
         stale = true;
         return false;
@@ -631,26 +843,120 @@ final class DubeolsikOverlay {
         DubeolsikEngine.Action act = engine.feedKey(letter);
         if (act.bs == 0 && act.romaji.isEmpty()) return;
 
-        List<RectF> taps = new ArrayList<>(act.bs + act.romaji.length());
+        List<RectF> bsTaps = null;
         if (act.bs > 0) {
             if (backspace == null) {
                 MozkeyBridge.trace("dubeolsik missing backspace key for upgrade");
                 return;
             }
-            for (int i = 0; i < act.bs; i++) taps.add(backspace);
+            bsTaps = new ArrayList<>(act.bs);
+            for (int i = 0; i < act.bs; i++) bsTaps.add(backspace);
         }
-        for (int i = 0; i < act.romaji.length(); i++) {
-            char rc = act.romaji.charAt(i);
-            RectF r = keys.get(rc);
-            if (r == null) {
-                MozkeyBridge.trace("dubeolsik missing target key '" + rc + "'");
+
+        List<RectF> romaTaps = null;
+        boolean needsHiddenDash = false;
+        String directFallback = null;
+        if (!act.romaji.isEmpty()) {
+            if ("-".equals(act.romaji)) {
+                if (hiddenDashView != null && dashTapRect != null) {
+                    romaTaps = Collections.singletonList(dashTapRect);
+                    needsHiddenDash = true;
+                } else {
+                    RectF dashKey = keys.get('-');
+                    if (dashKey != null) {
+                        romaTaps = Collections.singletonList(dashKey);
+                    } else {
+                        directFallback = "ー";
+                    }
+                }
+            } else {
+                romaTaps = new ArrayList<>(act.romaji.length());
+                for (int i = 0; i < act.romaji.length(); i++) {
+                    char rc = act.romaji.charAt(i);
+                    RectF r = tapRectFor(rc);
+                    if (r == null) {
+                        MozkeyBridge.trace("dubeolsik missing target key '" + rc + "'");
+                        return;
+                    }
+                    romaTaps.add(r);
+                }
+            }
+        }
+
+        if (bsTaps != null && (romaTaps != null || directFallback != null)) {
+            // Upgrade (e.g. っ -> BS + sa, ん -> BS + na): separate BS and replacement by a short
+            // settle gap on the FIFO queue so async/WebView editors finish deleting before opening
+            // the replacement composition.
+            upgradeInFlight = true;
+            tapQueue.addLast(new TapStep(0L, bsTaps, false, null));
+            tapQueue.addLast(new TapStep(UPGRADE_SETTLE_MS, romaTaps, needsHiddenDash, directFallback));
+        } else if (bsTaps != null) {
+            tapQueue.addLast(new TapStep(0L, bsTaps, false, null));
+        } else if (romaTaps != null || directFallback != null) {
+            tapQueue.addLast(new TapStep(0L, romaTaps, needsHiddenDash, directFallback));
+        }
+
+        if (!drainScheduled) {
+            drainNextStep();
+        }
+    }
+
+    private static void drainNextStep() {
+        drainScheduled = false;
+        while (!tapQueue.isEmpty()) {
+            TapStep step = tapQueue.peekFirst();
+            if (step.delayMs > 0L) {
+                tapQueue.pollFirst();
+                tapQueue.addFirst(new TapStep(0L, step.taps, step.needsHiddenDash, step.directFallback));
+                drainScheduled = true;
+                main.postDelayed(DRAIN, step.delayMs);
                 return;
             }
-            taps.add(r);
+            tapQueue.pollFirst();
+            executeStep(step);
         }
-        if (!taps.isEmpty()) {
-            Glide.injectTaps(taps);
+        upgradeInFlight = false;
+    }
+
+    private static void executeStep(TapStep step) {
+        if (step.directFallback != null) {
+            commitDirectText(step.directFallback);
+            return;
         }
+        if (step.taps == null || step.taps.isEmpty()) return;
+        if (step.needsHiddenDash && hiddenDashView != null) {
+            View dash = hiddenDashView;
+            int prevVis = dash.getVisibility();
+            try {
+                dash.setAlpha(0f);
+                dash.setVisibility(View.VISIBLE);
+                Glide.injectTaps(step.taps);
+            } finally {
+                dash.setVisibility(prevVis);
+                dash.setAlpha(0f);
+            }
+        } else {
+            Glide.injectTaps(step.taps);
+        }
+    }
+
+    private static void commitDirectText(String text) {
+        InputMethodService ims = SegmentStrip.service();
+        if (ims == null) return;
+        InputConnection ic = ims.getCurrentInputConnection();
+        if (ic != null) ic.commitText(text, 1);
+    }
+
+    private static RectF tapRectFor(char rc) {
+        RectF r = keys.get(rc);
+        if (r == null) return null;
+        if (rc == 'l' && hiddenDashView != null) {
+            // Aim slightly left of center on shifted `l` so it never touches the hidden `ー` slot.
+            float x = r.left + r.width() * 0.35f;
+            float y = r.centerY();
+            return new RectF(x - 1f, y - 1f, x + 1f, y + 1f);
+        }
+        return r;
     }
 
     private static char letterAt(float x, float y) {

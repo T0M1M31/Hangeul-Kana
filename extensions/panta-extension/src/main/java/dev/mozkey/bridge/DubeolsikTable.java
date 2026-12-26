@@ -9,13 +9,14 @@ import java.util.Set;
 /**
  * Korean 2-beolsik (두벌식) to Japanese hiragana &amp; romaji mapping tables.
  *
- * Matches {@code poc1/dubeolsik_kana.py} (127 kana entries / 141 ASCII key sequences):
+ * Matches {@code poc1/dubeolsik_kana.py} (128 kana entries / 141 ASCII key sequences):
  * - Base 50-on table with multi-mapped u-row &amp; yoon aliases.
  * - Sokuon ({@code っ}) on bare / pre-consonant {@code ㅅ} ({@code t}).
  * - Added yoon: {@code びゃ/びゅ/びょ} ({@code 뱌/뷰/뵤}: {@code qi/qb/qy}).
  * - Archaic kana kept: {@code ゐ} ({@code 의}: {@code dml} -&gt; {@code wyi}),
  *   {@code ゑ} ({@code 애}: {@code do} -&gt; {@code wye}).
- * - Long vowel mark ({@code ー}) uses Gboard's dedicated key next to {@code l}; {@code u} ({@code ㅕ}) is unassigned.
+ * - Long vowel mark ({@code ー}) on standalone {@code ㅡ} ({@code m}); {@code ぅ} stays on {@code ㅜ} ({@code n}).
+ *   (Note: {@code ん} + {@code ー} uses {@code 느} + {@code ㅡ} ({@code sm} + {@code m}) because {@code sm}={@code ん}, {@code dm}={@code う}.)
  */
 final class DubeolsikTable {
     /** 2-beolsik Hangul jamo label for each lowercase QWERTY letter {@code 'a'..'z'}. */
@@ -113,6 +114,7 @@ final class DubeolsikTable {
         put(m, "を", "dj");
         put(m, "ん", "s", "d", "sm");
         put(m, "っ", "t");
+        put(m, "ー", "m");
 
         // 탁음 / 반탁음
         put(m, "が", "rk");
@@ -150,7 +152,7 @@ final class DubeolsikTable {
         // 소문자 모음 / 소문자 や행
         put(m, "ぁ", "k");
         put(m, "ぃ", "l");
-        put(m, "ぅ", "n", "m");
+        put(m, "ぅ", "n");
         put(m, "ぇ", "p");
         put(m, "ぉ", "h");
         put(m, "ゃ", "i");

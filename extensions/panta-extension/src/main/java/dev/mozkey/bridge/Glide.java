@@ -898,19 +898,25 @@ final class Glide {
         tapAll(taps);
     }
 
+    private static long lastInjectedEventTime;
+
     private static void tapAll(List<RectF> taps) {
         if (frame == null || taps.isEmpty()) return;
         injecting = true;
         try {
+            long t = Math.max(SystemClock.uptimeMillis(), lastInjectedEventTime + 1);
             for (RectF k : taps) {
-                long down = SystemClock.uptimeMillis();
+                long down = t;
+                long up = down + 8;
                 MotionEvent d = MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, k.centerX(), k.centerY(), 0);
                 frame.dispatchTouchEvent(d);
                 d.recycle();
-                MotionEvent u = MotionEvent.obtain(down, down + 8, MotionEvent.ACTION_UP, k.centerX(), k.centerY(), 0);
+                MotionEvent u = MotionEvent.obtain(down, up, MotionEvent.ACTION_UP, k.centerX(), k.centerY(), 0);
                 frame.dispatchTouchEvent(u);
                 u.recycle();
+                t = up + 1;
             }
+            lastInjectedEventTime = t - 1;
         } finally {
             injecting = false;
         }
