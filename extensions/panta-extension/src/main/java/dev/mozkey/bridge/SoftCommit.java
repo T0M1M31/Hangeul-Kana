@@ -39,19 +39,6 @@ public final class SoftCommit extends InputConnectionWrapper {
     private String beforeSentence, afterSentence = "";
     /** Gboard set a composing region itself (reconversion): pass everything through. */
     private boolean native_;
-    /** In-editor composing preview for held 2-beolsik consonant (ㅇ/ㄴ/ㅅ), or "" when none. */
-    private String previewText = "";
-    /** Editor offset where {@link #previewText} begins, or -1 when none. */
-    private int previewStart = -1;
-    /** True once the editor has reported the preview cursor (previewStart + previewText.length()). */
-    private boolean previewReported;
-    /** Uptime (ms) when {@link #previewText} was shown. */
-    private int previewAt;
-    /**
-     * Recent composing spans created by our own preview ({start, end, time}): late reports carrying
-     * one of these spans must not be mistaken for Gboard's native reconversion ({@code cs >= 0}).
-     */
-    private final ArrayDeque<int[]> previewSpans = new ArrayDeque<>();
     /** Last selection the editor reported. */
     private int selStart = -1;
     private int selEnd = -1;
@@ -128,13 +115,7 @@ public final class SoftCommit extends InputConnectionWrapper {
         synchronized (LOCK) {
             if (ic != currentTarget) {
                 // Another editor (or the same one restarted): any open sentence belongs to the old one.
-                if (current != null) {
-                    current.previewText = "";
-                    current.previewStart = -1;
-                    current.previewReported = false;
-                    current.previewSpans.clear();
-                    if (current.start >= 0) SegmentStrip.onSentenceClosed();
-                }
+                if (current != null && current.start >= 0) SegmentStrip.onSentenceClosed();
                 DubeolsikOverlay.resetEngine();
                 currentTarget = ic;
                 current = new SoftCommit(ic);
@@ -170,8 +151,7 @@ public final class SoftCommit extends InputConnectionWrapper {
     // Runs under LOCK.
     private int onSelection(int ss, int se, int cs, int ce) {
         d("selection " + ss + "-" + se + " cand " + cs + "-" + ce + " start=" + start
-            + " len=" + written.length() + " expected=" + expected.size()
-            + (previewText.isEmpty() ? "" : " preview=" + previewStart + "+" + previewText.length()));
+            + " len=" + written.length() + " expected=" + expected.size());
         final boolean unchanged = ss == se && selStart == ss && selEnd == se;
         if (WordOffer.capturing() && start >= 0) {
             // The sentence put aside while a word is registered from it: late reports of our own
@@ -189,62 +169,6 @@ public final class SoftCommit extends InputConnectionWrapper {
             return cs;
         }
         if (WordOffer.capturing() && !unchanged && selStart >= 0) WordOffer.captureLeft();
-        boolean ownPreviewSpan = cs >= 0 && !native_ && isOwnPreviewSpan(cs, ce);
-        int origCs = cs;
-        int origCe = ce;
-        if (ownPreviewSpan) {
-            cs = -1;
-            ce = -1;
-            fixedCandEnd = -1;
-        }
-        if (!previewText.isEmpty() && previewStart >= 0) {
-            int pEnd = previewStart + previewText.length();
-            if (ss == se && ss == pEnd) {
-                previewReported = true;
-                selStart = selEnd = ss;
-                if (start >= 0) {
-                    fixedCandEnd = ss;
-                    MozkeyBridge.ignoreMove(ss - start);
-                    return start;
-                }
-                fixedCandEnd = -1;
-                return -1;
-            }
-            boolean hasCurrentPreviewSpan = origCs == previewStart && origCe == pEnd;
-            if (!previewReported && ss == se && !hasCurrentPreviewSpan && now() - previewAt < LATE_MS) {
-                final int reportCursor = ss;
-                if (reportCursor == previewStart) {
-                    d("pre-preview report " + reportCursor + " ignored");
-                    if (start >= 0) {
-                        expected.removeIf(e -> e[0] == reportCursor);
-                        fixedCandEnd = reportCursor;
-                        MozkeyBridge.ignoreMove(reportCursor - start);
-                        return start;
-                    }
-                    consumeUnreported(reportCursor);
-                    fixedCandEnd = -1;
-                    return -1;
-                }
-                if (start >= 0 && (isExpectedCursor(reportCursor) || late(reportCursor, se))) {
-                    d("late pre-preview report " + reportCursor + " ignored");
-                    expected.removeIf(e -> e[0] == reportCursor);
-                    fixedCandEnd = reportCursor;
-                    MozkeyBridge.ignoreMove(reportCursor - start);
-                    return start;
-                }
-                if (start < 0 && consumeUnreported(reportCursor)) {
-                    d("late pre-preview unreported " + reportCursor + " ignored");
-                    fixedCandEnd = -1;
-                    return -1;
-                }
-            }
-            // Genuine user tap or external cursor move while preview is visible: remove the
-            // preview cleanly so jamo is never left stranded in the editor.
-            int[] adjusted = clearPreviewForExternalSelection(ss, se);
-            ss = adjusted[0];
-            se = adjusted[1];
-            DubeolsikOverlay.resetEngine();
-        }
         if (late(ss, se)) {
             // A slow editor still reports what was before this sentence: not a tap.
             d("late report " + ss + " of before the sentence");
@@ -410,7 +334,7 @@ public final class SoftCommit extends InputConnectionWrapper {
         final SoftCommit self = this;
         MAIN.postDelayed(() -> {
             synchronized (LOCK) {
-                if (current != self || native_ || start < 0 || WordOffer.capturing() || !previewText.isEmpty()) return;
+                if (current != self || native_ || start < 0 || WordOffer.capturing()) return;
                 if (selStart != between || selEnd != between) return;
                 if (edit != editSeq || end < start || end > start + written.length()) {
                     d("cursor stays at " + between + " (stale edit " + edit + "/" + editSeq + ", end " + end + ")");
@@ -453,7 +377,7 @@ public final class SoftCommit extends InputConnectionWrapper {
         final SoftCommit self = this;
         Runnable snap = () -> {
             synchronized (LOCK) {
-                if (current != self || native_ || start < 0 || WordOffer.capturing() || !previewText.isEmpty()) return;
+                if (current != self || native_ || start < 0 || WordOffer.capturing()) return;
                 if (MozkeyBridge.tapPending()) return;  // the engine has not taken it yet
                 // Where the editor's cursor really is: a quick tap right after a rewrite can
                 // leave it where our own setSelection put it although the tap was reported last.
@@ -494,7 +418,6 @@ public final class SoftCommit extends InputConnectionWrapper {
             d("setComposingText '" + text + "' " + newCursorPosition + " start=" + start
                 + " written='" + written + "' sel=" + selStart + " native=" + native_);
             if (passThroughInline()) {
-                if (!previewText.isEmpty()) clearPreviewLocked(true);
                 if (start >= 0) {
                     start = -1;
                     written = "";
@@ -504,21 +427,13 @@ public final class SoftCommit extends InputConnectionWrapper {
                 return super.setComposingText(text, newCursorPosition);
             }
             if (WordOffer.capturing()) {
-                if (!previewText.isEmpty()) clearPreviewLocked(true);
                 WordOffer.captureComposing(text == null ? "" : text.toString());
                 return true;
             }
-            if (native_) {
-                if (!previewText.isEmpty()) clearPreviewLocked(true);
-                return super.setComposingText(text, newCursorPosition);
-            }
+            if (native_) return super.setComposingText(text, newCursorPosition);
             String t = text == null ? "" : text.toString();
-            boolean foldedUnreportedPreview = false;
             if (start < 0) {
-                if (t.isEmpty()) {
-                    if (!previewText.isEmpty()) clearPreviewLocked(true);
-                    return true;
-                }
+                if (t.isEmpty()) return true;
                 if (!closedText.isEmpty() && t.equals(closedText)
                         && android.os.SystemClock.uptimeMillis() - closedAt < 800) {
                     // A late answer to a command sent while the sentence was open.
@@ -527,71 +442,41 @@ public final class SoftCommit extends InputConnectionWrapper {
                     return true;
                 }
                 closedText = "";
-                if (!previewText.isEmpty() && previewStart >= 0) {
-                    // Atomically adopt the active 2-beolsik preview as the initial sentence span
-                    // so replace() overwrites it directly in one batch edit (no BS, no empty step).
-                    String pText = previewText;
-                    foldedUnreportedPreview = !previewReported;
-                    start = previewStart;
-                    written = pText;
-                    previewText = "";
-                    previewStart = -1;
-                    previewReported = false;
-                    unreported.clear();
-                    lateFrom = lateTo = -1;
-                    expected.clear();
-                    String b = WordOffer.on() ? textAt() : null;
-                    if (b != null && b.endsWith(pText)) {
-                        b = b.substring(0, b.length() - pText.length());
-                    }
-                    beforeSentence = b;
-                    afterSentence = beforeSentence == null ? "" : textNext();
-                    if (beforeSentence != null) WordOffer.sentenceOpened(beforeSentence, afterSentence);
-                } else {
-                    if (selStart < 0) queryCursor();
-                    if (!unreported.isEmpty() && android.os.SystemClock.uptimeMillis() - editedAt < LATE_MS) {
-                        // The editor has not reported our last edits yet, and what it did report since
-                        // is of before them: ask, else the sentence began inside the one just fixed.
-                        int known = selStart, knownEnd = selEnd;
-                        selStart = -1;
-                        queryCursor();
-                        int last = unreported.pollLast();
-                        if (selStart < 0) {
-                            // It does not answer: as it reported since then, else as we left it.
-                            boolean ours = !heard && last != UNKNOWN;
-                            selStart = ours ? last : known;
-                            selEnd = ours ? last : knownEnd;
-                        }
-                        if (selStart >= 0) unreported.addLast(selStart);
-                        if (known != selStart) d("cursor asked: " + known + " -> " + selStart);
-                        expected.clear();  // they are all of the sentence before
-                    } else {
-                        unreported.clear();
-                    }
+                if (selStart < 0) queryCursor();
+                if (!unreported.isEmpty() && android.os.SystemClock.uptimeMillis() - editedAt < LATE_MS) {
+                    // The editor has not reported our last edits yet, and what it did report since
+                    // is of before them: ask, else the sentence began inside the one just fixed.
+                    int known = selStart, knownEnd = selEnd;
+                    selStart = -1;
+                    queryCursor();
+                    int last = unreported.pollLast();
                     if (selStart < 0) {
-                        // Position unknown: behave like stock Gboard for this sentence.
-                        native_ = true;
-                        return super.setComposingText(text, newCursorPosition);
+                        // It does not answer: as it reported since then, else as we left it.
+                        boolean ours = !heard && last != UNKNOWN;
+                        selStart = ours ? last : known;
+                        selEnd = ours ? last : knownEnd;
                     }
-                    start = Math.min(selStart, selEnd);
-                    if (selStart != selEnd) {
-                        // Typing over a selection replaces it.
-                        super.commitText("", 1);
-                        selEnd = selStart = start;
-                    }
-                    written = "";
-                    beforeSentence = WordOffer.on() ? textAt() : null;
-                    afterSentence = beforeSentence == null ? "" : textNext();
-                    if (beforeSentence != null) WordOffer.sentenceOpened(beforeSentence, afterSentence);
+                    if (selStart >= 0) unreported.addLast(selStart);
+                    if (known != selStart) d("cursor asked: " + known + " -> " + selStart);
+                    expected.clear();  // they are all of the sentence before
+                } else {
+                    unreported.clear();
                 }
-            } else if (!previewText.isEmpty()) {
-                // Fold the trailing 2-beolsik preview into written so replace()'s diff overwrites
-                // it atomically in one batch edit (or deletes it together when t is empty).
-                foldedUnreportedPreview = !previewReported;
-                written = written + previewText;
-                previewText = "";
-                previewStart = -1;
-                previewReported = false;
+                if (selStart < 0) {
+                    // Position unknown: behave like stock Gboard for this sentence.
+                    native_ = true;
+                    return super.setComposingText(text, newCursorPosition);
+                }
+                start = Math.min(selStart, selEnd);
+                if (selStart != selEnd) {
+                    // Typing over a selection replaces it.
+                    super.commitText("", 1);
+                    selEnd = selStart = start;
+                }
+                written = "";
+                beforeSentence = WordOffer.on() ? textAt() : null;
+                afterSentence = beforeSentence == null ? "" : textNext();
+                if (beforeSentence != null) WordOffer.sentenceOpened(beforeSentence, afterSentence);
             }
             // Backspace in （|） with only the closing bracket open (the engine dropped it):
             // the opening one before it goes too.
@@ -601,7 +486,7 @@ public final class SoftCommit extends InputConnectionWrapper {
                 pairGone = before != null && before.length() == 1
                     && isBracketPair("" + before.charAt(0) + written.charAt(0));
             }
-            replace(t, newCursorPosition, !t.isEmpty(), foldedUnreportedPreview);
+            replace(t, newCursorPosition, !t.isEmpty());
             if (pairGone) {
                 d("empty bracket pair deleted");
                 super.deleteSurroundingText(1, 0);
@@ -619,7 +504,6 @@ public final class SoftCommit extends InputConnectionWrapper {
             } else {
                 written = t;
                 SegmentStrip.onSentenceChanged();
-                reapplyDeferredPreviewIfReady(t);
             }
             return true;
         }
@@ -630,7 +514,6 @@ public final class SoftCommit extends InputConnectionWrapper {
         synchronized (LOCK) {
             d("commitText '" + text + "' start=" + start + " native=" + native_);
             if (passThroughInline()) {
-                if (!previewText.isEmpty()) clearPreviewLocked(true);
                 if (start >= 0) {
                     start = -1;
                     written = "";
@@ -645,7 +528,6 @@ public final class SoftCommit extends InputConnectionWrapper {
                 return super.commitText(text, out == BACKSPACE_OUT ? 0 : newCursorPosition);
             }
             if (WordOffer.capturing()) {
-                if (!previewText.isEmpty()) clearPreviewLocked(true);
                 boolean byEnter = MozkeyBridge.takeEnterCommit(), bySpace = MozkeyBridge.takeSpaceCommit();
                 dropCommitMarks();
                 WordOffer.captureCommit(text == null ? "" : text.toString(),
@@ -665,28 +547,15 @@ public final class SoftCommit extends InputConnectionWrapper {
             String plain = space ? null : plainSpace(text);
             if (plain != null) {
                 // Space with no sentence open: the width the setting asks for.
-                if (!previewText.isEmpty()) clearPreviewLocked(true);
                 ok = super.commitText(plain, newCursorPosition);
                 left = from(plain.length());
             } else if (native_) {
-                if (!previewText.isEmpty()) clearPreviewLocked(true);
                 native_ = false;
                 left = UNKNOWN;
                 ok = super.commitText(text, edge == BACKSPACE_OUT ? 0 : newCursorPosition);
             } else if (start < 0) {
-                if (!previewText.isEmpty()) {
-                    clearPreviewLocked(true);
-                    left = from(text == null ? 0 : text.length());
-                }
                 ok = super.commitText(text, newCursorPosition);
             } else {
-                if (!previewText.isEmpty()) {
-                    // Fold any stray preview into written so replace() removes it atomically.
-                    written = written + previewText;
-                    previewText = "";
-                    previewStart = -1;
-                    previewReported = false;
-                }
                 int sentenceStart = start;
                 // Enter or Space with the cursor inside the sentence (or at its start, as inside
                 // （|）): the line break or the space goes there, not at its end.
@@ -925,10 +794,6 @@ public final class SoftCommit extends InputConnectionWrapper {
                 WordOffer.captureDelete(before == 0 && after > 0);
                 return true;
             }
-            if (!previewText.isEmpty()) {
-                clearPreviewLocked(true);
-                DubeolsikOverlay.resetEngine();
-            }
             if (before == 1 && after == 0 && inEmptyPair()) {
                 d("empty bracket pair deleted");
                 edited(from(-1));
@@ -954,10 +819,6 @@ public final class SoftCommit extends InputConnectionWrapper {
                     if (k == android.view.KeyEvent.KEYCODE_MOVE_END) WordOffer.captureMove(FAR);
                 }
                 return true;
-            }
-            if (!previewText.isEmpty() && e.getAction() == android.view.KeyEvent.ACTION_DOWN) {
-                clearPreviewLocked(true);
-                DubeolsikOverlay.resetEngine();
             }
             if (e.getKeyCode() == android.view.KeyEvent.KEYCODE_DEL && e.hasNoModifiers()) {
                 if (e.getAction() == android.view.KeyEvent.ACTION_DOWN && inEmptyPair()) {
@@ -1261,10 +1122,6 @@ public final class SoftCommit extends InputConnectionWrapper {
     @Override
     public boolean finishComposingText() {
         synchronized (LOCK) {
-            if (!previewText.isEmpty()) {
-                clearPreviewLocked(true);
-                DubeolsikOverlay.resetEngine();
-            }
             if (passThroughInline()) {
                 if (start >= 0) {
                     start = -1;
@@ -1337,10 +1194,6 @@ public final class SoftCommit extends InputConnectionWrapper {
     public boolean setComposingRegion(int s, int e) {
         synchronized (LOCK) {
             if (WordOffer.capturing()) return true;
-            if (!previewText.isEmpty()) {
-                clearPreviewLocked(true);
-                DubeolsikOverlay.resetEngine();
-            }
             start = -1;
             written = "";
             expected.clear();
@@ -1355,7 +1208,6 @@ public final class SoftCommit extends InputConnectionWrapper {
                                     android.view.inputmethod.TextAttribute attr) {
         synchronized (LOCK) {
             if ((native_ && !WordOffer.capturing()) || passThroughInline()) {
-                if (!previewText.isEmpty()) clearPreviewLocked(true);
                 if (passThroughInline() && start >= 0) {
                     start = -1;
                     written = "";
@@ -1599,12 +1451,6 @@ public final class SoftCommit extends InputConnectionWrapper {
 
     /** Replaces [start, start + written) with t as committed text. Runs under LOCK. */
     private void replace(String t, int newCursorPosition, boolean stillComposing) {
-        replace(t, newCursorPosition, stillComposing, false);
-    }
-
-    /** Replaces [start, start + written) with t as committed text. Runs under LOCK. */
-    private void replace(String t, int newCursorPosition, boolean stillComposing,
-                         boolean foldedUnreportedPreview) {
         int end = start + written.length();
         int cursor = newCursorPosition > 0
             ? start + t.length() + newCursorPosition - 1
@@ -1702,278 +1548,12 @@ public final class SoftCommit extends InputConnectionWrapper {
         // The cursor ends where it already was (a rewrite of the same length, ても for てm):
         // the editor reports no selection for it, so none is waited for; an entry that never
         // matches would make the user's cursor moves look like late reports (stale) for 3 s.
-        boolean cursorStays = stillComposing && cursorNow() == cursor && !foldedUnreportedPreview;
+        boolean cursorStays = stillComposing && cursorNow() == cursor;
         if (!cursorStays) {
             expected.addLast(stillComposing ? new int[] {cursor, start, start + t.length(), now(), edit, 0, cursor, 1}
                                             : new int[] {cursor, -1, -1, now(), edit, 0, cursor, 1});
         }
         while (expected.size() > 32) expected.pollFirst();
         selStart = selEnd = placed = cursor;
-    }
-
-    // ------------------------------------------------------------------ 2-beolsik composing preview
-
-    /**
-     * Shows a held 2-beolsik consonant ({@code ㅇ}/{@code ㄴ}/{@code ㅅ}) as an underlined
-     * composing preview at the cursor. Returns false when in-editor preview should be skipped
-     * (password, inline editor, native reconversion, mid-sentence cursor, active selection, or
-     * unknown cursor position) so the overlay can fall back to its key accent indicator.
-     */
-    static boolean setDubeolPreview(String jamo) {
-        synchronized (LOCK) {
-            SoftCommit sc = current;
-            if (sc == null) return false;
-            return sc.showPreviewLocked(jamo);
-        }
-    }
-
-    /** Clears the active 2-beolsik composing preview, optionally deleting it from the editor. */
-    static void clearDubeolPreview(boolean deleteFromEditor) {
-        synchronized (LOCK) {
-            SoftCommit sc = current;
-            if (sc == null || sc.previewText.isEmpty()) return;
-            sc.clearPreviewLocked(deleteFromEditor);
-        }
-    }
-
-    /** True while an in-editor 2-beolsik composing preview is active on the current connection. */
-    static boolean hasDubeolPreview() {
-        synchronized (LOCK) {
-            return current != null && !current.previewText.isEmpty();
-        }
-    }
-
-    // Runs under LOCK.
-    private boolean showPreviewLocked(String jamo) {
-        if (jamo == null || jamo.isEmpty()) return false;
-        if (passThroughInline() || native_ || WordOffer.capturing() || passwordField()) return false;
-
-        if (previewText.equals(jamo) && previewStart >= 0) return true;
-
-        if (!previewText.isEmpty() && previewStart >= 0) {
-            int oldEnd = previewStart + previewText.length();
-            recordPreviewSpan(previewStart, oldEnd);
-            try {
-                if (!super.setComposingText(jamo, 1)) return false;
-            } catch (RuntimeException e) {
-                return false;
-            }
-            previewText = jamo;
-            previewReported = false;
-            previewAt = now();
-            int newEnd = previewStart + jamo.length();
-            recordPreviewSpan(previewStart, newEnd);
-            selStart = selEnd = newEnd;
-            if (start >= 0) placed = newEnd;
-            d("preview updated '" + jamo + "' at " + previewStart + "-" + newEnd);
-            return true;
-        }
-
-        int base;
-        if (start >= 0) {
-            int cur = cursorNow();
-            int end = start + written.length();
-            if (cur != end) {
-                // Cursor is inside the open sentence: keep mid-sentence edits untouched.
-                return false;
-            }
-            base = end;
-        } else {
-            if (selStart < 0) queryCursor();
-            if (!unreported.isEmpty() && android.os.SystemClock.uptimeMillis() - editedAt < LATE_MS) {
-                int known = selStart, knownEnd = selEnd;
-                selStart = -1;
-                queryCursor();
-                int last = unreported.pollLast();
-                if (selStart < 0) {
-                    boolean ours = !heard && last != UNKNOWN;
-                    selStart = ours ? last : known;
-                    selEnd = ours ? last : knownEnd;
-                }
-                if (selStart >= 0) unreported.addLast(selStart);
-            }
-            if (selStart < 0 || selStart != selEnd) {
-                return false;
-            }
-            base = selStart;
-        }
-
-        try {
-            if (!super.setComposingText(jamo, 1)) return false;
-        } catch (RuntimeException e) {
-            return false;
-        }
-        previewStart = base;
-        previewText = jamo;
-        previewReported = false;
-        previewAt = now();
-        int pEnd = base + jamo.length();
-        recordPreviewSpan(base, pEnd);
-        selStart = selEnd = pEnd;
-        if (start >= 0) placed = pEnd;
-        d("preview shown '" + jamo + "' at " + base + "-" + pEnd + " start=" + start);
-        return true;
-    }
-
-    // Runs under LOCK.
-    private void clearPreviewLocked(boolean deleteFromEditor) {
-        if (previewText.isEmpty()) return;
-        int pStart = previewStart;
-        int pLen = previewText.length();
-        int pEnd = pStart >= 0 ? pStart + pLen : -1;
-        boolean wasReported = previewReported;
-        previewText = "";
-        previewStart = -1;
-        previewReported = false;
-        if (pStart >= 0) recordPreviewSpan(pStart, pEnd);
-        if (!deleteFromEditor || pStart < 0) return;
-
-        try {
-            super.beginBatchEdit();
-            try {
-                if (super.setComposingRegion(pStart, pEnd)) {
-                    super.commitText("", 1);
-                } else {
-                    super.setComposingText("", 1);
-                    super.finishComposingText();
-                }
-            } finally {
-                super.endBatchEdit();
-            }
-        } catch (RuntimeException ignored) {
-            return;
-        }
-
-        if (start >= 0) {
-            int edit = ++editSeq;
-            if (!wasReported) {
-                expected.addLast(new int[] {pEnd, start, start + written.length(), now(), edit, 1, pStart, 1});
-            }
-            expected.addLast(new int[] {pStart, start, start + written.length(), now(), edit, 0, pStart, 1});
-            while (expected.size() > 32) expected.pollFirst();
-            selStart = selEnd = placed = pStart;
-        } else {
-            if (!wasReported) edited(pEnd);
-            edited(pStart);
-            selStart = selEnd = pStart;
-        }
-        d("preview cleared at " + pStart + "-" + pEnd + " start=" + start);
-    }
-
-    /**
-     * Deletes the active preview when the user taps elsewhere or selects text, returning the
-     * adjusted {newSelStart, newSelEnd} after removing [previewStart, previewEnd). Runs under LOCK.
-     */
-    private int[] clearPreviewForExternalSelection(int ss, int se) {
-        int pStart = previewStart;
-        int pLen = previewText.length();
-        int pEnd = pStart + pLen;
-        previewText = "";
-        previewStart = -1;
-        previewReported = false;
-        recordPreviewSpan(pStart, pEnd);
-
-        int newS = adjustAfterDelete(ss, pStart, pEnd, pLen);
-        int newE = adjustAfterDelete(se, pStart, pEnd, pLen);
-        try {
-            super.beginBatchEdit();
-            try {
-                if (super.setComposingRegion(pStart, pEnd)) {
-                    super.commitText("", 1);
-                } else {
-                    super.setComposingText("", 1);
-                    super.finishComposingText();
-                }
-                super.setSelection(newS, newE);
-            } finally {
-                super.endBatchEdit();
-            }
-        } catch (RuntimeException ignored) {
-        }
-        if (start < 0) {
-            edited(newS == newE ? newS : UNKNOWN);
-        }
-        d("preview cleared by tap " + ss + "-" + se + " -> " + newS + "-" + newE);
-        return new int[] {newS, newE};
-    }
-
-    private static int adjustAfterDelete(int pos, int delStart, int delEnd, int delLen) {
-        if (pos <= delStart) return pos;
-        if (pos >= delEnd) return pos - delLen;
-        return delStart;
-    }
-
-    /**
-     * Re-attaches a held 2-beolsik preview after an injected flush settles (e.g. d+d -> nn + hold
-     * d -> "んㅇ") or after Zenz live conversion rewrites the open sentence mid-preview.
-     * Runs under LOCK.
-     */
-    private void reapplyDeferredPreviewIfReady(String t) {
-        if (t.isEmpty() || !previewText.isEmpty() || native_ || passThroughInline()
-                || WordOffer.capturing() || passwordField()) {
-            return;
-        }
-        char last = t.charAt(t.length() - 1);
-        if ((last >= 'a' && last <= 'z') || (last >= 'A' && last <= 'Z')) {
-            return;
-        }
-        String pending = DubeolsikOverlay.pendingPreviewForEditor();
-        if (pending != null && !pending.isEmpty()) {
-            if (showPreviewLocked(pending)) {
-                DubeolsikOverlay.invalidateOverlay();
-            }
-        }
-    }
-
-    // Runs under LOCK.
-    private void recordPreviewSpan(int s, int e) {
-        if (s < 0 || e <= s) return;
-        int t = now();
-        while (!previewSpans.isEmpty() && t - previewSpans.peekFirst()[2] > EXPECT_MS) {
-            previewSpans.pollFirst();
-        }
-        previewSpans.addLast(new int[] {s, e, t});
-        while (previewSpans.size() > 8) previewSpans.pollFirst();
-    }
-
-    // Runs under LOCK.
-    private boolean isOwnPreviewSpan(int cs, int ce) {
-        if (!previewText.isEmpty() && previewStart >= 0
-                && cs == previewStart && ce == previewStart + previewText.length()) {
-            return true;
-        }
-        int t = now();
-        while (!previewSpans.isEmpty() && t - previewSpans.peekFirst()[2] > EXPECT_MS) {
-            previewSpans.pollFirst();
-        }
-        for (int[] sp : previewSpans) {
-            if (sp[0] == cs && sp[1] == ce) return true;
-        }
-        return false;
-    }
-
-    // Runs under LOCK.
-    private boolean isExpectedCursor(int ss) {
-        int t = now();
-        for (int[] e : expected) {
-            if (e[0] == ss && t - e[3] <= EXPECT_MS) return true;
-        }
-        return false;
-    }
-
-    // Runs under LOCK.
-    private boolean consumeUnreported(int ss) {
-        if (unreported.isEmpty()) return false;
-        if (android.os.SystemClock.uptimeMillis() - editedAt > LATE_MS) {
-            unreported.clear();
-            lateFrom = lateTo = -1;
-            return false;
-        }
-        if (unreported.contains(ss)) {
-            while (unreported.pollFirst() != ss) { }
-            if (unreported.isEmpty()) lateFrom = lateTo = -1;
-            return true;
-        }
-        return lateFrom >= 0 && ss >= lateFrom && ss <= lateTo;
     }
 }
