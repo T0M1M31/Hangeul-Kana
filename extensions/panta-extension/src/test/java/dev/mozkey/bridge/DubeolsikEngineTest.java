@@ -84,7 +84,11 @@ public class DubeolsikEngineTest {
         assertEquals("ふぃ", runKeys("gnl"));
         assertEquals("うぃ", runKeys("dnl"));
         assertEquals("ゐゑを", runKeys("dmldodj"));
-        assertEquals("こーひー", runKeys("zhーglー"));
+        assertEquals("こーひー", runKeys("zhmglm"));
+        assertEquals("らーめん", runKeys("fkmaps"));
+        assertEquals("んー", runKeys("smm"));
+        assertEquals("ぅー", runKeys("nm"));
+        assertEquals("つゔづぢ", runKeys("cmqmememl"));
     }
 
     @Test
