@@ -133,6 +133,12 @@ final class Settings {
         "Gboardの候補にない語を、Mozkeyの変換辞書から足します。Gboardの候補どうしの順番は変わりません", Kind.BOOL, "true",
         null, null);
 
+    /** Korean 2-beolsik overlay on Japanese QWERTY (DubeolsikOverlay). */
+    static final String DUBEOLSIK = "strip.dubeolsik_kana";
+    static final Item DUBEOLSIK_ITEM = new Item(DUBEOLSIK, "ハングル2ボル式かな入力",
+        "日本語QWERTYにハングル2ボル式の配列を重ねて、50音対応表でかな入力します（グライド入力は無効になります）",
+        Kind.BOOL, "false", null, null);
+
     static {
         Section strip = section("上段（文節の欄）");
         bool(strip, STRIP_HIDE_CANDIDATES, "文節を選ぶまで下の候補欄を隠す",
@@ -336,6 +342,10 @@ final class Settings {
             MeltypeBridge.refreshSettings(app);
             if (FitLayouts.DATA.equals(key)) {
                 FitKeyboard.onSettingsChanged();
+                return;
+            }
+            if (DUBEOLSIK.equals(key)) {
+                DubeolsikOverlay.onSettingsChanged();
                 return;
             }
             if (key != null && key.startsWith("strip.glass_")) {

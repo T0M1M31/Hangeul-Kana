@@ -213,6 +213,7 @@ public final class SegmentStrip {
             wrapper.addView(band, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, stripHeight, Gravity.TOP));
             wrapper.addView(strip, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, stripHeight, Gravity.TOP));
             Glide.attach((Glide.Frame) wrapper, gboardView);
+            DubeolsikOverlay.attach((Glide.Frame) wrapper, gboardView);
             FitKeyboard.attach((Glide.Frame) wrapper, gboardView);
             GlassLayer.attach((Glide.Frame) wrapper, gboardView);
             Log.i(TAG, "segment strip attached");
@@ -811,6 +812,7 @@ public final class SegmentStrip {
 
     /** The sentence was committed or abandoned (any thread). */
     static void onSentenceClosed() {
+        DubeolsikOverlay.resetEngine();
         scheduleSample(400);  // between sentences: catches a theme change for the next one
         main.post(() -> {
             main.removeCallbacksAndMessages(THREE_ZENZ_TOKEN);

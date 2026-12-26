@@ -130,7 +130,7 @@ final class Glide {
             return FitKeyboard.active() ? FitKeyboard.onTouch(ev) : pass(ev);
         }
 
-        /** A touch on Gboard's own keys: long presses and glides first, then Gboard. */
+        /** A touch on Gboard's own keys: long presses, 2-beolsik overlay and glides first, then Gboard. */
         boolean pass(MotionEvent ev) {
             boolean held;
             try {
@@ -140,6 +140,15 @@ final class Glide {
                 held = false;
             }
             if (held) return true;
+            boolean dubeol;
+            try {
+                dubeol = DubeolsikOverlay.onTouch(ev);
+            } catch (Throwable t) {
+                Log.e(TAG, "dubeolsik touch", t);
+                dubeol = false;
+            }
+            if (dubeol) return true;
+            if (DubeolsikOverlay.active()) return super.dispatchTouchEvent(ev);
             boolean mine;
             try {
                 mine = onTouch(ev);
@@ -171,9 +180,25 @@ final class Glide {
         showIdle();
     }
 
-    /** A long-press popup took this touch: a glide may not start from it. */
+    /** A long-press popup took this touch: a glide or 2-beolsik tap may not start from it. */
     static void dropTouch() {
         if (state == TRACK) state = IDLE;
+        DubeolsikOverlay.dropTouch();
+    }
+
+    /** True while synthetic romaji taps are being dispatched directly to Gboard. */
+    static boolean isInjecting() {
+        return injecting;
+    }
+
+    /** Injects synthetic key taps directly into Gboard's view hierarchy without re-entering overlays. */
+    static void injectTaps(List<RectF> taps) {
+        tapAll(taps);
+    }
+
+    /** Whether Gboard's active subtype is Japanese. */
+    static boolean isJapaneseSubtype() {
+        return frame != null && japanese();
     }
 
     /** Settings changed: the prompt shows or goes. */
@@ -900,7 +925,7 @@ final class Glide {
             "さsa", "しsi", "すsu", "せse", "そso", "たta", "ちti", "つtu", "てte", "とto",
             "なna", "にni", "ぬnu", "ねne", "のno", "はha", "ひhi", "ふhu", "へhe", "ほho",
             "まma", "みmi", "むmu", "めme", "もmo", "やya", "ゆyu", "よyo",
-            "らra", "りri", "るru", "れre", "ろro", "わwa", "をwo", "んnn",
+            "らra", "りri", "るru", "れre", "ろro", "わwa", "ゐwyi", "ゑwye", "をwo", "んnn",
             "がga", "ぎgi", "ぐgu", "げge", "ごgo", "ざza", "じzi", "ずzu", "ぜze", "ぞzo",
             "だda", "ぢdi", "づdu", "でde", "どdo", "ばba", "びbi", "ぶbu", "べbe", "ぼbo",
             "ぱpa", "ぴpi", "ぷpu", "ぺpe", "ぽpo", "ぁxa", "ぃxi", "ぅxu", "ぇxe", "ぉxo",

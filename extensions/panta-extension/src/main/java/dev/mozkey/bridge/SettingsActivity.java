@@ -199,7 +199,7 @@ public final class SettingsActivity extends Activity implements DataJobs.Watcher
         addDataSection(simple);
 
         addSectionHeader("キー");
-        View lpRow = dataRow("キーの長押し", true, true, v -> new LongPressSettings(this, c).show());
+        View lpRow = dataRow("キーの長押し", true, false, v -> new LongPressSettings(this, c).show());
         TextView lpSum = (TextView) lpRow.getTag();
         Runnable lpRefresh = () -> {
             int n = LongPress.load(this).size();
@@ -211,6 +211,11 @@ public final class SettingsActivity extends Activity implements DataJobs.Watcher
         LinearLayout.LayoutParams lpl = new LinearLayout.LayoutParams(-1, -2);
         lpl.setMargins(dp(16), 0, dp(16), 0);
         list.addView(lpRow, lpl);
+
+        View dbRow = row(Settings.DUBEOLSIK_ITEM, false, true);
+        LinearLayout.LayoutParams dbl = new LinearLayout.LayoutParams(-1, -2);
+        dbl.setMargins(dp(16), dp(2), dp(16), 0);
+        list.addView(dbRow, dbl);
 
         if (simple) return root;  // all of them are for live conversion
         for (Settings.Section s : Settings.SECTIONS) {

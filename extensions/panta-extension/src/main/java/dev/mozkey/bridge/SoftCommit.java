@@ -116,6 +116,7 @@ public final class SoftCommit extends InputConnectionWrapper {
             if (ic != currentTarget) {
                 // Another editor (or the same one restarted): any open sentence belongs to the old one.
                 if (current != null && current.start >= 0) SegmentStrip.onSentenceClosed();
+                DubeolsikOverlay.resetEngine();
                 currentTarget = ic;
                 current = new SoftCommit(ic);
                 current.refreshMeltypeContext();
