@@ -1,239 +1,119 @@
-# Panta-Morphe
+# Hangeul-Kana
 
-**PixelBoard + Mozkey / Zenz 日本語入力エンジン 統合 Morphe パッチ**（公式 Gboard 向け）
+**Android용 한국어 두벌식 기반 일본어 가나 입력 Morphe 패치** (공식 Gboard `18.8.3` 대상)
+
+[nanbeimerco/Panta-Morphe](https://github.com/nanbeimerco/Panta-Morphe)의 포크로, **PixelBoard + Mozkey / Zenz / SoftCommit / SegmentStrip / Sumire / Meltype / 리퀴드 글래스** 등 상류 기능을 그대로 유지하면서 한국어 두벌식 배열을 보며 일본어 가나를 입력하고 자동 변환할 수 있는 오버레이를 추가한 저장소입니다.
 
 > [!IMPORTANT]
-> - 本プロジェクトは非公式のパッチソースであり、**Google・Gboard・Google 日本語入力とは一切関係ありません**。
-> - 本リポジトリおよび GitHub Releases では、**改変済み Gboard APK や Google 独自のバイナリは一切配布しません**。ユーザー自身の端末上（Morphe Manager）で、公式 Gboard APK に本パッチを適用して利用します。
+> - 이 프로젝트는 비공식 패치 소스이며, **Google·Gboard·Google 일본어 입력과 관계없습니다**.
+> - 이 저장소와 릴리스에서는 **개조된 Gboard APK나 Google 독점 바이너리를 배포하지 않습니다**. 사용자가 본인 기기에서 Morphe Manager로 공식 Gboard에 직접 패치를 적용해 사용합니다.
+
+> **Upstream**: This repository is a fork of [nanbeimerco/Panta-Morphe](https://github.com/nanbeimerco/Panta-Morphe) (`dev.mozkey.panta.gboard`). For full documentation of upstream Panta-Morphe features (SoftCommit, SegmentStrip, Zenz, Sumire, Meltype, 12-key customization, Liquid Glass, offline mode), refer to the upstream README.
 
 ---
 
-## 主な特徴
+## 현재 상태 (2026-12-27)
 
-- **PixelBoard の全機能**: AI Writing Tools、Advanced Voice Typing（Rambler）、Material 3 Expressive、拡張クリップボード履歴、署名チェックバイパス
-- **Mozkey + Zenz 日本語変換エンジン**: ライブ変換・文節編集バー（SegmentStrip：区切りのタップで結合、ドラッグで移動、＋で追加）・SoftCommit・端末内 Zenz ニューラル変換（`llama.cpp`）
-- **入力方式を選べます**: 「ライブ変換」のほかに、Gboard の変換をそのまま使う「シンプル」があります。シンプルでは、Gboard の候補にない語を Mozkey の辞書から足せます（[詳しく](#入力方式シンプル)）
-- **打ちかけの語の補完**: 打つ手を止めると、文節編集バーの末尾に語の続きを表示し、タップで入力できます（`めぞ → めぞん一刻`、`かぐや様 → かぐや様は告らせたい`）。長押しで他の候補を一覧から選べます（[詳しく](#打ちかけの語の補完)）
-- **単語の登録**: 変換に出ない語は、上段で文節を選んで本のボタンを押すと、その場で登録できます。次からは最初の候補に出ます（[詳しく](#単語の登録)）
-- **使い方（チュートリアル）**: 変換・候補選び・区切り直し・単語の登録を、実際に打ちながら約 2 分で覚えられます。初めて「日本語入力」を開いたときに表示し、キーボードを開いたときにも上段で案内します（最大 3 回。打ち始めると消え、✕ で出なくなります）。いつでも閉じられ、設定の「日本語入力」>「使い方」から何度でも受け直せます
-- **キーの長押しポップアップ**: キーごとに、長押しで出すポップアップの中身（記号・語・定型文）を自分で決められます。入れた語は 1 つの文節として扱われ、あとから打つ文字で変わりません。括弧（`（）` `【】` など）はカーソルを括弧の中に置けます（[詳しく](#キーの長押しポップアップ)）
-- **Gboard の候補も出す**: 下の候補欄に、Gboard 自身の変換エンジンの候補も並べられます。QWERTY でも 12 キーでも使えます。既定はオフです（[詳しく](#gboard-の候補も出す)）
-- **12 キーの形を指に合わせる**: 日本語の 12 キーを、自分の指で測った位置と向きに合わせた形に変えられます。キー同士がすき間なく広がるので、曲がった並びでも押し損ねる場所ができません。既定はオフです（[詳しく](#12-キーの形を指に合わせる)）
-- **液体ガラス**: キーボードの後ろに絵や自分の写真を敷き、その上のキーを、後ろが屈折して見えるガラスにします。Android 13 以降で使えます。テーマの 1 つなので、選ばなければこれまでと同じ見た目です（[詳しく](#液体ガラス)）
-- **打ち間違いの自動修正（実験的）**: QWERTY のローマ字入力で、打つ手が止まると打ち間違いを自動で直します（`dekirkoto → できること`）。既定はオフです（[詳しく](#打ち間違いの自動修正実験的機能)）
-- **グライド入力（Sumire）**: ローマ字 QWERTY をなぞって日本語を入力（[KazumaProject/JapaneseKeyboard](https://github.com/KazumaProject/JapaneseKeyboard) の Sumire エンジン、端末内で動作）。Gboard の「グライド入力」「グライド軌跡」の設定に従います。候補は Mozc の変換コストで選び直します（設定の「日本語入力」> グライド入力 でオフにできます）
-- **日英自動判別（Meltype・実験的）**: QWERTY のローマ字入力・物理キーボードで、`google` や `I want` などの英語を自動で判別して英字のまま入力します（[Meltype](https://github.com/yksr-melt/Meltype) の判別処理を移植、端末内で動作）。`iphone → iPhone` のような固有名詞の大文字・小文字の補正と、文節編集バーでの英字・かなの切り替えの学習も行います。`v1.10`・`120,000円` のような数字の間の「.」「,」は半角になり、英字モードで打った文字は打ったとおりに残ります。12キー・グライド入力には影響しません（実験的な機能のため初期設定はオフです。設定の「日本語入力」> 日英自動判別 でオンにできます）
-- **軽量なパッチ本体（約 11 MB）**:
-  - 実行バイナリ（strip 済み `libmozkey.so` / `libzenz.so` / `libsumire.so`）は `.mpp` 経由で APK 内 `lib/arm64-v8a/` に配置（Android 10〜16 の SELinux W^X 制約に準拠）。グライド用モデル（約 3.3 MB）は APK 内 `assets/mozkey/glide/`、日英自動判別の辞書（約 1.4 MB）は `assets/mozkey/meltype/` に同梱
-  - 重い辞書データ **`mozc.data`（約 19 MB）** と AI モデル **`zenz-v3.2-small-Q5_K_M.gguf`（約 74 MB）** は GitHub Releases（`v1.0.0`）に分離配置し、アプリ内「日本語入力」からワンタップ取得（SHA-256 検証付き）またはローカルファイル（SAF）取り込みが可能
-- **完全オフラインモード（任意）**: `Panta Offline Mode` パッチを選ぶと、インターネット権限そのものを外したキーボードを作れます（既定はオフ。[選び方](#4-任意完全オフラインモードpanta-offline-mode)）
-- **完全共存パッケージ (`dev.mozkey.panta.gboard`)**: 公式 Gboard（`com.google.android.inputmethod.latin`）・本家 PixelBoard・他バージョンの Panta と競合せず共存可能
-- **カスタムテーマ動的生成**: ユーザーの Gboard 内 Blue テーマからパッチ適用時にカスタムブルーテーマ（`Science`）を動的生成
-
-### 確定状態での入力（SoftCommit）
-
-一般的な日本語入力では、打っている文は下線付きの「未確定文字列」としてアプリに渡り、確定して初めて本文になります。Panta では、**打った文を最初から通常の（確定済みの）テキストとしてアプリに書き込み**、キーボード側ではその文を「開いた文」として編集し続けます。
-
-- **見た目**: 入力中の文に下線は付きません。アプリから見ると、1 文字ごとに本文が書き換わっていきます。
-- **開いている間にできること**: 候補の選択、続けての入力、上段（文節編集バー）での文節・区切りの操作、Zenz の補正は、書き込み済みの範囲をその場で書き換えます。
-- **文の中をタップ**: 文は開いたままで、カーソルがその位置に移ります。そこから打った文字はその位置に入り、文全体はまだ変換し直せます（「今日」のように区切れない漢字語の中をタップした場合は、語の端に移ります）。英字の語は、1 文字ずつの位置に移れます。
-- **語の途中に足した文字**: 足している間、カーソルはその場所に残ります。漢字の途中に当たるときは、足した文字から語の終わりまでをひらがなで見せ（`山な｜し`）、カーソルが語の外へ出ると全体を変換し直します（`山梨`）。その前にエンターや ✓ を押すと、見えているとおりに確定します。
-- **文が閉じるとき**（書き込まれたテキストはそのまま残ります）:
-  - 上段の ✓（文節を選んでいる間は、単語を登録する本のボタンに変わります）
-  - **エンター**: 文を確定し、同じ 1 回でアプリにもエンターを送ります（複数行の欄では改行、検索・送信ボタンのある欄ではその動作）。未確定文字列を確定するだけの「1 回目のエンター」はありません
-  - スペース（設定「スペースキー」で確定する設定のとき。確定後にスペースを入力。文節を選んでいる間も確定します。候補の切り替えにしたいときは「文節を選んでいるときもスペースで確定」をオフに）
-  - 文の外をタップ、矢印キーで文の端から外へ出る、別の入力欄やアプリへの切り替え
-- **確定時に変換する**: 「確定するときは変換してから」（既定オン）では、ライブ変換の遅延中にエンターや ✓ を押しても、ひらがなのままではなく変換結果で確定します。
-- **消している間は変換しない**: 設定の「消している間は変換しない」（既定オフ）をオンにすると、バックスペースで消している文節は、続きを打つまで変換し直しません。助詞や送りがなだけを消したときは漢字が残り（`今日は → 今日`、`食べます → 食べま → 食べ`）、漢字の読みまで消すと、その文節はひらがなになります（`今日 → きょ`）。ほかの文節は変わりません。
-- **通常の未確定入力に戻る場合**: カーソル位置をアプリが教えてくれない入力欄と、アプリ側から再変換（未確定範囲の指定）が来た場合は、その文だけ通常の Gboard と同じ未確定入力で動きます。
-- **注意**:
-  - 入力中の途中の文字（ひらがなや変換途中の漢字）も本文として扱われるため、入力しながら検索するアプリでは途中経過で検索が走ったり、文字数カウンターや「入力中」表示が途中の文で反応したりします。
-  - アプリ側が自分でテキストを消したり置き換えたりした場合（投稿後に欄を空にするなど）、その文は閉じたものとして扱います。
-
-### 入力方式（シンプル）
-
-設定の「日本語入力」にある **「入力方式」** で選びます。既定は「ライブ変換」です。切り替えると、キーボードが再起動します。
-
-- **シンプル（Gboard の変換）**: Gboard の変換エンジンと、いつもの未確定入力で動きます。文節編集バー・SoftCommit・Zenz・日英自動判別・補完・グライド入力（Sumire）は使いません。キーの長押しポップアップ、12 キーの形、液体ガラスは使えます。
-- **複合辞書**: シンプルのとき、読みが同じで Gboard の候補にない語を、Mozkey の変換辞書（`mozc.data`）から足します。主に新しい語や固有名詞です。Gboard の候補どうしの順番は変わりません。既定はオンで、`mozc.data` を入れていないときは Gboard の候補だけが出ます。
-  - 足した語を選ぶと、次からは 2 番目に出ます。選んだ語は端末内だけに保存します。シークレットモードでは保存しません。Gboard の学習データを消すと、一緒に消えます。
-- **設定**: シンプルの間は、ライブ変換用の設定を表示しません。設定した内容は残るので、ライブ変換に戻せば元のとおりに使えます。
-
-### 打ちかけの語の補完
-
-打つ手が少し（約 0.3 秒）止まると、上段（文節編集バー）の末尾に、打ちかけの語の続きを薄い文字・点線の下線で表示します。候補は Mozc の辞書の予測と、これまでに確定した語の学習から、端末内で探します。
-
-- **タップ**: 表示されている語を入力します。どこをタップしても、表示どおりの全体が入ります。
-- **長押し**: 見つかった候補（最大 4 件）が Gboard の候補欄に並び、選んだものを入力します。
-- **副題の付いた作品名など**: 「〜」「：」「（」などで副題が続く語は、副題の手前で切った形も候補にし、短い方を先に表示します（`かぐや様は告らせたい〜天才たちの恋愛頭脳戦〜` に対して `かぐや様は告らせたい`）。全体が欲しいときは長押しの一覧から選べます。
-- **表示**: 補完の語が、打った部分を置き換える形になる場合（`メゾンイ → めぞん一刻` など）は、打った部分に当たる語の頭を小さく表示します。
-- **入力したあと**: 補完した語も普通の文節として扱われ、文の途中をタップしての編集や、文節の区切りの操作ができます。
-- **オフにするには**: 設定の「日本語入力」> 上段（文節の欄）>「打ちかけの語の続きを表示」（既定オン）。
-
-### 単語の登録
-
-変換に出ない語（人名・作品名・略称など）を、入力の途中で登録できます。文を消したり、設定を開いたりする必要はありません。
-
-**使い方**（例：喫茶店の名前 `木漏れ日珈琲` を登録する）
-
-1. `komorebiko-hi-` と打ちます。`木漏れ日｜コーヒー` のように分かれたら、上段で区切りをタップして 1 つの文節にします。
-2. その文節をタップして選びます。右の ✓ が**本のボタン**に変わります。
-3. 本のボタンを押すと、「単語」と「読み」の欄が開きます。単語の欄には、選んだ語（`木漏れ日コーヒー`）が選択された状態で入っています。
-   - **一部だけ直す**: ⌫ を押すと、選択が外れて末尾から 1 文字ずつ消えます。`コーヒー` を消して `珈琲` と打ちます。直したい位置をタップして、そこから直すこともできます。
-   - **全部打ち直す**: そのまま打つと、入っていた語が置き換わります。
-   - 読みの欄をタップすると、読みも直せます。
-4. 「登録」を押すと、文の中のその文節が登録した語に置き換わり、文の続きを打てます。✕ を押すと、登録せずに元の文へ戻ります。
-
-文節の終わりに `を` や `は` などが付いているときは、それを除いた語が欄に入ります。登録しても、文の中には `を` や `は` が残ります。
-
-**登録した語の扱い**
-
-- 同じ読みの最初の候補になります。別の候補を選んで確定すると、その読みでは選んだ候補が先になります。
-- 打ち間違いの自動修正や Zenz の補正で、別の語に変わりません。
-- Gboard の単語リスト（単語登録）に入れた語も、同じように優先されます。
-- 登録した語は端末内だけに保存します。Gboard の単語リストには追加しません。
-
-**確認と削除**: 設定の「日本語入力」>「単語の登録」>「登録した単語」。
-
-**注意**: パスワード欄では登録できません。
-
-### Gboard の候補も出す
-
-下の候補欄に、Gboard 自身の変換エンジンの候補も出します。文節の区切りと上段の動きは、Panta のまま変わりません。
-
-- **オンにするには**: 設定の「日本語入力」> 上段（文節の欄）>「Gboardの候補も出す」（既定オフ）。
-- **文節を選んでいないとき**: 下の候補欄に Gboard の候補が並びます。登録した単語があれば、その前に出ます。「文節を選ぶまで下の候補欄を隠す」がオンのときは、これまでどおり隠れたままです（登録した単語があるときだけ出ます）。
-- **文節を選んでいるとき**: Panta の候補の後ろに、Gboard にしかない候補が続きます。
-- **選んだ後**: 選んだ語は文の中に入り、文は開いたままです。続けて打ったり、直したりできます。
-- **必要なデータ**: Gboard が自動でダウンロードするデータを使います。Panta には含まれません。まだダウンロードされていないときは、いつもの候補が出ます。
-- **注意**: メモリの使用量が約 40 MB 増えます（「打ち間違いを自動で直す」がオンなら、ほとんど増えません）。漢字の途中に文字を足している間や、単語を登録している間は、Panta の候補だけが出ます。
-
-### 12 キーの形を指に合わせる
-
-Gboard の日本語 12 キーの並びと形を、自分の指に合わせて変えられます。文字の入り方・候補・押したときの色や吹き出しは、Gboard の 12 キーのままです。
-
-**使い方**
-
-1. Panta の設定画面の **「12キーの形」** を開きます（「テーマ」の下にあります）。
-2. 次のどれかで形を選びます。
-   - **見本から選ぶ**: 「標準」「右手の親指」「左手の親指」「両手の親指」「斜め」の 5 つがあります。右の丸で選びます。
-   - **自分の指で測る**: 画面の案内のとおりに、キーボードの上で 59 回のタップとフリックをします。指が自然に届く場所と、フリックの向きの癖が、キーの位置・傾き・フリックの判定に反映されます。
-   - **タップだけで測る**: 12 回のタップで終わります。フリックの向きは、キーの並びから決めます。
-3. いちばん上の **「12キーの形を指に合わせる」** をオンにします（測ったあとに「この形を使う」を押すと、自動でオンになります）。
-
-- **測るときの点線**: 標準のキーの位置を点線で表示します。「点線を消す」「文字を隠す」で消せます。
-- **調整する**: 一覧で形の名前を押すと、キーをドラッグして動かしたり、傾きと大きさを変えたりできます。まわりのキーは、潰れないようによけます。見本を調整すると、写しが「自分の形」に入ります。
-- **標準のキーになるとき**: 横向きなどの横に広いキーボード、フローティングキーボード、TalkBack の使用中は、Gboard の標準の形で表示します。
-- **対象**: Gboard 18.8.3 の日本語 12 キーです。Gboard の「三状態キーボードの使用」は、オンでもオフでも使えます。QWERTY の形は変わりません。
-
-### 液体ガラス
-
-キーボードの後ろに絵を敷き、キー・文節・ポップアップをガラスにするテーマです。ガラスの縁では後ろの絵が屈折し、押したところが光ります。キーの並びや文字の入り方は変わりません。
-
-**使い方**
-
-1. Panta の設定画面の **「テーマ」** を開きます。「液体ガラス」の段は、カラーの上にあります。
-2. 絵を選びます。「柑橘」「青海波」「夜の街」「花」「夕焼け」の 5 枚があります。
-3. 開いた画面で、下の欄に試し書きをしながら調整します。
-
-**自分の画像**: 「画像を追加」から何枚でも入れられます。画像は端末内だけに保存します。
-
-**変えられるもの**（設定は画像ごとに保存されます）
-
-- **ガラスの種類**: 「クリア」「ハイブリッド」「すりガラス」。屈折の強さ、ぼかし、色のにじみ、にごり、縁の光、押したときの光、動きの大きさも、それぞれ調整できます。
-- **背景**: 大きさ、位置、暗さ。アイコン欄と候補の後ろ、キーボードの下の帯は、ぼかしの強さとフェードの長さを別々に決められます。
-- **ポップアップ**: 長押しのポップアップと、文節の区切りを動かすときのポップアップでは、ガラスのレンズが指について動きます。土台とレンズのぼかしを変えられます。
-- **アクセントカラー**: Enter キー、✓ ボタン、選んでいる文節などの色です。「自動」では、画像の中で目立つ色を使います。画像から提案された色や、決まった色から選ぶこともできます。
-- **文字とガラスの色**: 「自動」「黒」「白」のほか、「個別」で文字の色とガラスの明るさを別々に決められます。
-
-**元に戻すには**: 調整の画面のいちばん下の「液体ガラスをやめる」を押すと、前のテーマに戻ります。
-
-**対象**: Gboard 18.8.3 と Android 13 以降です。Android 12 以前では、テーマの一覧に「液体ガラス」が出ません。
-
-### 打ち間違いの自動修正（実験的機能）
-
-QWERTY のローマ字入力で打つ手が少し（既定 0.5 秒）止まると、文の中の打ち間違いを端末内で探して直します（`dekirkoto → できること`）。「、」「。」「！」「？」を打ったときは、待たずにすぐ調べます。
-
-- **オンにするには**: Panta の設定 >「修正と候補」>「自動修正」>「日本語」の「打ち間違いを自動で直す（実験的機能）」（既定オフ）。直すまでの時間も同じ画面で選べます。
-- **直す範囲**: 英字が残った打ち間違い（`やっtrない` など）は、壊れた所だけを直し、ほかは打ったまま残します。文全体がかなのときは、直したほうがはっきり自然になる場合だけ直します。
-- **元に戻す**: 直った直後に Backspace を押すと、直す前に戻ります（同じ画面の「Backspace で自動修正を元に戻す」がオンのとき）。
-- **必要なモデル**: Gboard 自身の修正エンジンと、**Gboard が自動でダウンロードするモデル**を使います。モデルは Panta には含まれません。ダウンロード済みかどうかは同じ画面に表示されます。端末によっては配信されないことがあります。
-- **注意**: 実験的な機能です。正しく打った文字が変わることや、打ち間違いが直らないことがあります。オンにするとメモリの使用量が約 130 MB 増えます（「Gboardの候補も出す」の分も含みます）。12 キー・グライド入力には対応していません。
-
-### キーの長押しポップアップ
-
-QWERTY と記号（?123）のキーごとに、長押しで出すポップアップの中身を決められます。中身を入れていないキーは、Gboard 標準の長押しのままです。
-
-- **設定の場所**: 設定の「日本語入力」> キー >「キーの長押し」。最初に「キーの長押しカスタム」をオンにします（既定オフ）。
-- **中身の決め方**: キーボードの絵でキーを選び、スロット（ポップアップの 1 マス）を足して「入力する文字」を書きます。「表示名」を書くと、ポップアップにはその名前が出ます（長い定型文を「署名」と出すなど）。
-- **並べ替え**: 上の見本のポップアップで、マスを長押しでつかんで並べ替えます。色付きのマス（先頭）は、長押しして指を離すだけで入力されます。
-- **入力**: キーを長押しして、指を入れたいマスまで滑らせて離します。ポップアップの色はキーボードのテーマに合わせます。
-- **入れた語の扱い**: 打っている途中の文に入れた語は 1 つの文節になり、そのあと打つ文字や AI の補正で変わりません。文の途中（カーソルの位置）にも入れられます。
-- **そのまま確定して入力**: マスごとにオンにすると、打っている文を確定してから、その語を普通の文字として入力します。あとで一部を消しても区切り直されません。
-- **カーソルを括弧の中に入れる**: 中身が括弧の組（`（）` `【】` `「」` など）のマスに出るスイッチです（既定オン）。入れたあとカーソルが括弧の間に来て、続けて打つ文字は括弧の中に入ります。右矢印で閉じ括弧の外に出られます。
-- **対象外のキー**: Shift・削除・?123・、・空白・改行など、Gboard の機能が動くキーは選べません。パスワード欄では Gboard 標準の長押しになります。
+- **실기기 검증 환경**: Samsung Galaxy (Android, 한국어 UI) / Gboard `18.8.3.1022711984-release-arm64-v8a` (`BUNDLE 3 S`) / Morphe Manager `v2.12.0` / `patches-1.10.2.mpp` (6개 패치 적용)
+- **확인 완료**
+  - 일본어 가나 입력 및 Mozkey 한자 변환 (`日本語で入力してみる`, `いいかも？`)
+  - 숫자 행 ON 상태에서 두벌식 오버레이 정상 정렬
+  - 런타임 `ー` 키 숨김 + 가운데 줄 9키 정렬 + 단독 `ㅡ`(`m`) → `ー` 입력
+  - 첫 글자 `ㅇ`/`ㄴ`/`ㅅ` 누락 수정 (`d`/`s`/`t` 버퍼 대기 방식, 웹 입력창에서 정상 입력 확인)
+  - Morphe Manager 덮어쓰기 업데이트 (설정·`mozc.data`·학습 이력 유지)
+- **진행 중 (WIP)**
+  - 입력칸 내 `ㅇ → あ → あㅇ → あい` 조합 미리보기 (현재는 대기 중인 키 아래 밑줄 표시기만 제공)
 
 ---
 
-## 導入手順（Morphe Manager）
+## 주요 기능
 
-### 1. 公式 Gboard の準備（APKMirror）
-1. **[APKMirror — Gboard 18.8.3.1022711984-release](https://www.apkmirror.com/apk/google-inc/gboard/gboard-the-google-keyboard-18-8-3-1022711984-release/)** を開きます。
-2. **`arm64-v8a` 向けの `.apkm`（BUNDLE）または単体 `.apk`** をダウンロードします（v1.3.0 より両方に対応しています）。
-   - **おすすめ**: 音声入力ライブラリ（`libdictation_jni.so`）を含む **`BUNDLE`（`.apkm`）**、または単体 `.apk` のどちらもそのまま Morphe Manager でパッチ適用できます。
-   - **注意**: Morphe Manager の自動ダウンロードボタンは Morphe サーバー側の検索結果（Uptodown 等）を開く場合があるため、上の **APKMirror** リンクから直接ダウンロードすることを推奨します。
+### 한국어 두벌식 → 일본어 가나 입력 (추가 기능)
 
-### 2. Morphe Manager でパッチ適用
-1. **Morphe Manager** を開き、カスタムパッチソース（Custom Source）に以下を登録します：
-   ```text
-   https://raw.githubusercontent.com/nanbeimerco/Panta-Morphe/main/patches-bundle.json
-   ```
-   （または [GitHub Releases](https://github.com/nanbeimerco/Panta-Morphe/releases/latest) から `Panta-Morphe.mpp` を直接読み込みます）
-2. 「ストレージから選択」で、手順 1 で APKMirror からダウンロードした **Gboard `18.8.3.1022711984-release-arm64-v8a`（`.apkm` または `.apk`）** を選択します。
-3. 適用するパッチを確認します（Gboard 18.8.3 では既定で 6 パッチが適用され、`Add Gboard Signature Bypass` は不要のため自動スキップ、`Panta Offline Mode` は既定 OFF）：
-   - `Advanced Voice Typing`
-   - `AI Writing Tools`
-   - `Package Rename`（既定パッケージ: `dev.mozkey.panta.gboard` / 表示名: `Panta`）
-   - `Mozkey Japanese Engine`
-   - `Panta Science Theme`
-   - `Panta Branding`
-   - `Add Gboard Signature Bypass`（Gboard 18.6.3 以前のバージョン向け。18.8.3 では自動スキップ）
-   - `Panta Offline Mode`（既定 OFF・任意。手順 4 を参照）
-4. パッチ適用を実行し、生成された APK を端末にインストールします。
+- **128개 가나 / 141개 영문 키 시퀀스** (대소문자 무관, 예: `Xhdhalapdl` → `とおみめい`)
+- **`ㅇ`/`ㄴ`/`ㅅ` (`d`/`s`/`t`) 버퍼 대기 방식**:
+  - 선행 `ん`/`っ`을 바로 찍지 않고 대기시켜 모음 등과 결합할 때 `bs=0`으로 확정합니다(일부 웹 입력창의 첫 글자 `BS` 누락 회피).
+  - `Space` / `Enter` / 문장부호 / `ー` / 상단 `✓` 입력 시 버퍼의 `ん`/`っ`을 먼저 내보내며, `BS`는 버퍼를 조용히 취소합니다.
+  - 조합 대기 중인 키 아래에 얇은 밑줄(`14dp × 2.5dp`) 표시기를 띄웁니다.
+- **가운데 줄 9키 정렬 및 `ー` 키 숨김**:
+  - 일본어 두벌식 모드일 때 런타임에 가운데 줄 `ー` 키를 숨기고 `a..l`을 `+0.5`키 폭만큼 오른쪽으로 이동해 한글 두벌식 9키 배열에 맞춥니다(영어/기호/한국어/OFF 전환 시 원복, 오터치 흡수 영역 포함).
+  - 단독 `ㅡ`(`m`) 입력 시 `ー`를 출력합니다.
+- **주요 확정 규칙 요약**
 
-### 3. 初回セットアップ（辞書・Zenz モデルの導入）
-1. 端末の「設定」→「キーボード」で **Panta** を有効化します。
-2. Panta の設定画面 → **「日本語入力」** を開きます。
-3. **「データ管理（辞書・AI モデル）」** から以下を導入します：
-   - **Mozkey 変換辞書 (`mozc.data`, 約 19 MB)**: 「GitHub Releases からダウンロード」をタップ（または [v1.0.0 Releases](https://github.com/nanbeimerco/Panta-Morphe/releases/tag/v1.0.0) から手動保存したファイルを SAF で選択）
-   - **Zenz AI 変換モデル (`zenz.gguf`, 約 74 MB・任意)**: AI 変換補正を使う場合のみ同様にダウンロードまたは SAF で選択
-4. **「使い方」** をタップすると、基本の操作を練習できます。初めて入れた場合は、手順 2 で自動的に表示され、変換辞書の取得もその画面からできます。
+| 항목 | 규칙 / 동작 | 비고 |
+| --- | --- | --- |
+| 장음 `ー` | 단독 `ㅡ`(`m`) | `んー`는 `sm`+`m`(`느`+`ㅡ`) |
+| 작은 `ぅ` | 단독 `ㅜ`(`n`) | `m`을 장음으로 쓰기 위해 분리 |
+| 촉음 `っ` | 단독 또는 자음 앞 `ㅅ`(`t`) | 버퍼 대기 후 다음 키와 처리 |
+| 추가 요음 | `뱌`/`뷰`/`뵤` → `びゃ`/`びゅ`/`びょ` | 대응표에 추가 반영 |
+| 외래어 조합 | 단독 작은 모음 활용 | 예: `우+ㅣ` → `うぃ`, `후+ㅣ` → `ふぃ` |
+| 고어 가나 | `ゐ`/`ゑ` 매핑 유지 | `의`(`dml` → `wyi`)는 `libmozkey.so`에서 `ウィ`로 출력 |
+
+세부 변환 테이블과 엔진 코드는 아래 경로에서 확인할 수 있습니다.
+
+- [`DubeolsikTable.java`](extensions/panta-extension/src/main/java/dev/mozkey/bridge/DubeolsikTable.java)
+- [`DubeolsikEngine.java`](extensions/panta-extension/src/main/java/dev/mozkey/bridge/DubeolsikEngine.java)
+- [`DubeolsikOverlay.java`](extensions/panta-extension/src/main/java/dev/mozkey/bridge/DubeolsikOverlay.java)
+- [`DubeolsikEngineTest.java`](extensions/panta-extension/src/test/java/dev/mozkey/bridge/DubeolsikEngineTest.java)
+
+### 상류 Panta-Morphe에서 유지되는 기능
+
+- **PixelBoard 기능**: AI Writing Tools, Advanced Voice Typing (Rambler), Material 3 Expressive, 확장 클립보드 기록
+- **Mozkey + Zenz 일본어 변환**: 라이브 변환, SoftCommit, 문절 편집 바(SegmentStrip), 기기 내 Zenz 신경망 보정(`llama.cpp`), 단어 등록, 미완성어 보완
+- **기타**: Sumire 글라이드 입력, Meltype 영·일 자동 판별(실험적), 12키 형태 맞춤, 리퀴드 글래스 테마(Android 13+), 키 길게 누르기 팝업 커스텀, 오프라인 모드 패치(선택), 독립 패키지(`dev.mozkey.panta.gboard`)로 공식 Gboard와 공존
+
+---
+
+## 설치 및 업데이트 (Morphe Manager)
+
+### 1. 패치 파일(`.mpp`) 받기
+
+1. [GitHub Actions](https://github.com/T0M1M31/Hangeul-Kana/actions)에서 성공한 최신 **CI** 실행을 엽니다.
+2. **`hangeul-kana-mpp`** 아티팩트를 다운로드해 압축을 풀고 **`patches-1.10.2.mpp`** 파일을 준비합니다. (버전은 [`gradle.properties`](gradle.properties) 기준)
+
+### 2. 공식 Gboard 준비 (APKMirror)
+
+1. [APKMirror — Gboard 18.8.3.1022711984-release](https://www.apkmirror.com/apk/google-inc/gboard/gboard-the-google-keyboard-18-8-3-1022711984-release/)를 엽니다.
+2. **`arm64-v8a`용 `.apkm` (BUNDLE)** 또는 단일 `.apk`를 다운로드합니다.
+   - 스마트폰 기준 검증 버전: **`BUNDLE 3 S`** (`Android 10+`, `480-640dpi`)
+
+### 3. Morphe Manager로 패치 및 설치
+
+1. [Morphe Manager `v2.12.0`](https://github.com/MorpheApp/morphe-manager/releases/tag/v2.12.0)를 설치하고 실행합니다.
+2. 준비한 `patches-1.10.2.mpp`와 Gboard `18.8.3` 파일을 선택해 패치를 실행합니다.
+   - Gboard `18.8.3` 기준 기본 6개 패치가 적용됩니다(`Add Gboard Signature Bypass`는 자동 건너뜀, `Panta Offline Mode`는 기본 OFF).
+3. 생성된 **Panta** APK를 설치합니다.
+
+### 4. 초기 설정 (한국어 UI 기준)
+
+1. 안드로이드 설정 → 키보드에서 **Panta**를 활성화합니다.
+2. **Panta Settings** → `고급 설정` 아래로 스크롤 → **`日本語入力`** → **`mozc.data`** (약 19 MB) 다운로드 (선택: AI 보정용 **`zenz.gguf`** 약 74 MB).
+3. 같은 화면의 **`キー`** 항목 → **`ハングル2ボル式かな入力`**을 켭니다.
+4. **Panta Settings** → **`언어`** → **`日本語 (QWERTY)`**를 추가합니다.
+5. *(선택)* **Panta Settings** → **`환경설정`** → **`숫자 행`**을 켭니다.
 
 > [!NOTE]
-> `mozc.data` 未導入の間も、キーボード自体は Gboard 標準日本語エンジンへ安全にフォールバックして動作します。また、将来のパッチ更新時は同じ Morphe Manager から上書きインストールするだけで、導入済み辞書・Zenz モデル・学習履歴はすべて引き継がれます。
+> `mozc.data` 및 `zenz.gguf`는 상류 [nanbeimerco/Panta-Morphe `v1.0.0` Releases](https://github.com/nanbeimerco/Panta-Morphe/releases/tag/v1.0.0)에서 받으며, 오프라인 모드(`Panta Offline Mode`) 사용 시 파일로 직접 저장한 뒤 앱 내 SAF 가져오기로 등록합니다.
 
-### 4. （任意）完全オフラインモード（Panta Offline Mode）
-外部との通信を一切しないキーボードにしたい場合は、`Panta Offline Mode` パッチを追加で選んでパッチを当てます。
+### 업데이트
 
-- **仕組み**: アプリからインターネット権限（`android.permission.INTERNET`）を外します。通信は Android が OS のレベルで拒否するので、Gboard・Panta のどのコードからも外部のサーバーに接続できません。
-- **使えなくなる機能**: オンラインの音声入力、GIF・ステッカー検索、翻訳、言語パックのダウンロード、打ち間違いの自動修正に必要なモデルのダウンロード、「日本語入力」からの辞書・モデルのダウンロード。
-- **辞書・Zenz モデルの導入**: ダウンロードの代わりに、あらかじめ [v1.0.0 Releases](https://github.com/nanbeimerco/Panta-Morphe/releases/tag/v1.0.0) から `mozc.data`（と任意で `zenz.gguf`）を端末に保存しておき、「日本語入力」の「端末のファイルからインポート（SAF）」で取り込みます。日本語変換・Zenz・グライド入力はすべて端末内で動くので、オフラインでもそのまま使えます。
-
-**選び方**（Morphe Manager は既定の「シンプルモード」では推奨パッチをそのまま当て、パッチを選ぶ画面を出しません）:
-1. Morphe Manager の **設定 →「パッチ適用（Patching）」→「エキスパートモード（Expert mode）」** をオンにします。
-2. 手順 2 のとおりパッチを当てる流れに進むと、パッチ選択の画面が出ます。**`Panta Offline Mode` のカードをタップしてオン**にし、ほかの 7 パッチもオンのまま実行します。
-3. 生成された APK を上書きインストールします（辞書・モデル・学習履歴は引き継がれます）。
-
-オフラインモードをやめるときは、`Panta Offline Mode` をオフにしてパッチを当て直し、上書きインストールします（アプリ内の設定では切り替えられません）。
-
-> [!NOTE]
-> Gboard が Google Play 開発者サービス（GMS）に頼んで送る利用状況などは GMS 側の通信で、インターネット権限を外しても止まりません。ただし再署名された Panta からの依頼は、GMS が Google のアプリではないとして受け付けていません（`Caller is restricted` で拒否されることを確認済み）。気になる場合は、Gboard の設定で「使用統計情報を共有」などもオフにしてください。
+기존 Panta 앱을 삭제하지 않고 Morphe Manager에서 새 `.mpp`로 다시 패치해 **덮어쓰기 설치**하면 설정·`mozc.data`·학습 이력이 그대로 유지됩니다.
 
 ---
 
-## ソースからのビルド
+## 알려진 제한 및 기술 메모
 
-1. ネイティブライブラリとグライド用モデルを以下へ配置します（`libmozkey.so` は [native-libs-v35](https://github.com/nanbeimerco/Panta-Morphe/releases/tag/native-libs-v35)、その他は [native-libs-v15](https://github.com/nanbeimerco/Panta-Morphe/releases/tag/native-libs-v15) から取得可能）：
+- **런타임 레이아웃 방식**: 가운데 줄 `ー` 키 숨김과 9키 정렬은 Gboard XML 리소스 패치가 아니라 런타임 뷰 조정으로 처리합니다.
+- **3탭 업그레이드 지연**: `お→わ`, `う→ゐ`, `づ→ぢ`, `ほ→ふぁ`, `こ→くぁ` 5개 조합은 `40ms` 백스페이스 큐를 사용합니다.
+- **`의` 출력**: `dml` → `wyi` 시퀀스는 `libmozkey.so` 기본 동작상 `ウィ`로 출력됩니다(현행 유지).
+- **CI / 빌드**: 로컬 JDK·Android SDK 없이 GitHub Actions(`CI` / `Release` 워크플로, JDK 21)로 빌드하며, 네이티브 바이너리(`libmozkey.so`, `libzenz.so`, `libsumire.so`)와 글라이드 모델은 상류 [native-libs-v35](https://github.com/nanbeimerco/Panta-Morphe/releases/tag/native-libs-v35) · [native-libs-v15](https://github.com/nanbeimerco/Panta-Morphe/releases/tag/native-libs-v15)에서 SHA-256 검증 후 내려받습니다.
+- **Android 2027년 개발자 인증 정책 참고**: 2027년부터 단계적으로 적용될 미인증 APK 제한 아래에서는 일반 설치 시 개발자 모드·경고·24시간 대기 등이 필요해질 수 있으나, ADB 설치 및 제한 배포 계정은 예외입니다.
+
+---
+
+## 소스에서 빌드
+
+1. 네이티브 라이브러리와 글라이드 모델을 아래 위치에 배치합니다([native-libs-v35](https://github.com/nanbeimerco/Panta-Morphe/releases/tag/native-libs-v35), [native-libs-v15](https://github.com/nanbeimerco/Panta-Morphe/releases/tag/native-libs-v15)):
    ```text
    patches/src/main/resources/panta/libs/arm64-v8a/libmozkey.so
    patches/src/main/resources/panta/libs/arm64-v8a/libzenz.so
@@ -241,46 +121,48 @@ QWERTY と記号（?123）のキーごとに、長押しで出すポップアッ
    patches/src/main/resources/panta/glide/sumire_glide_v1.sgm
    patches/src/main/resources/panta/glide/sumire_kana_v1.slm
    ```
-2. GitHub Packages（`app.morphe.patches`）参照のため、`gradle.properties` または環境変数に `GITHUB_ACTOR` / `GITHUB_TOKEN`（`read:packages` 権限）を設定します。
-3. テスト・パッチ一覧生成・Android 用 `.mpp`（`classes.dex` 同梱）を順にビルドします：
+2. GitHub Packages(`app.morphe.patches`) 참조를 위해 `gradle.properties` 또는 환경 변수에 `GITHUB_ACTOR` / `GITHUB_TOKEN`(`read:packages` 권한)을 설정합니다.
+3. 테스트 및 Android `.mpp`를 빌드합니다:
    ```bash
    ./gradlew :patches:test :patches:generatePatchesList
    ./gradlew :patches:buildAndroid
    ```
-   生成物: `patches/build/libs/patches-<version>.mpp`
+   생성물: `patches/build/libs/patches-<version>.mpp`
 
 ---
 
-## 謝辞・クレジット（Credits & Acknowledgements）
+## 감사 및 크레딧 (Credits & Acknowledgements)
 
-本プロジェクトは、以下の素晴らしいオープンソースプロジェクトおよび開発者の皆様の成果の上に成り立っています。心より感謝申し上げます。
+이 저장소는 아래 오픈소스 프로젝트와 개발자들의 작업 위에 만들어졌습니다.
 
+- **[Panta-Morphe](https://github.com/nanbeimerco/Panta-Morphe)** — **nanbeimerco** ([@nanbeimerco](https://github.com/nanbeimerco))
+  본 포크의 상류 프로젝트(PixelBoard + Mozkey/Zenz 통합 Morphe 패치, GPL-3.0).
 - **[PixelBoard](https://github.com/Akshayykadam/PixelBoard)** — **Akshay Kadam** ([@Akshayykadam](https://github.com/Akshayykadam))
-  Gboard 向け Morphe パッチ基盤および各種機能パッチ（GPL-3.0）。
+  Gboard용 Morphe 패치 기반 및 기능 패치(GPL-3.0).
   - Original Gboard Patches: **Jason Wu** ([@jasonwu1994](https://github.com/jasonwu1994))
-  - PixelBoard 上流コントリビューターの皆様: **Francisco Valentim Castilho** ([@franciscovalentim](https://github.com/franciscovalentim)), **AnhDuck** ([@AnhDuck](https://github.com/AnhDuck)), **Akash Mahedy** ([@akashmahedy](https://github.com/akashmahedy)), **Paolo Del Casale** ([@PaoloDelCasale](https://github.com/PaoloDelCasale)), **Animesh Ahilya** ([@animeshahilya](https://github.com/animeshahilya)), **AbdulAziz Hatem** ([@AbdulAziz-Hatem](https://github.com/AbdulAziz-Hatem)), **Alin Cornel** ([@alincornel](https://github.com/alincornel))
+  - PixelBoard 상류 기여자: **Francisco Valentim Castilho** ([@franciscovalentim](https://github.com/franciscovalentim)), **AnhDuck** ([@AnhDuck](https://github.com/AnhDuck)), **Akash Mahedy** ([@akashmahedy](https://github.com/akashmahedy)), **Paolo Del Casale** ([@PaoloDelCasale](https://github.com/PaoloDelCasale)), **Animesh Ahilya** ([@animeshahilya](https://github.com/animeshahilya)), **AbdulAziz Hatem** ([@AbdulAziz-Hatem](https://github.com/AbdulAziz-Hatem)), **Alin Cornel** ([@alincornel](https://github.com/alincornel))
 - **[Mozkey（もずきー）](https://github.com/koyasi777/mozkey)** — **koyasi777** ([@koyasi777](https://github.com/koyasi777))
-  ライブ変換・ローカル Zenz 文脈補正・変換制御を備えた日本語入力エンジンおよび辞書構成。
+  라이브 변환·로컬 Zenz 문맥 보정·변환 제어를 갖춘 일본어 입력 엔진 및 사전 구성.
 - **[Google Mozc](https://github.com/google/mozc)** — Google Inc. & Contributors
-  Mozkey の基盤となるオープンソース日本語入力エンジンおよび OSS 辞書（BSD 3-Clause / NAIST / ICOT / 沖縄辞書）。
+  Mozkey 기반 오픈소스 일본어 입력 엔진 및 OSS 사전(BSD 3-Clause / NAIST / ICOT / 오키나와 사전).
 - **[Zenz (`zenz-v3.2-small-gguf`)](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf)** — **Keita Miwa** ([@Miwa-Keita](https://github.com/Miwa-Keita) / [azooKey](https://github.com/azooKey))
-  端末内ニューラルかな漢字変換モデル（[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)・重み無改変で再配布）。
+  기기 내 신경망 가나-한자 변환 모델([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)).
 - **[llama.cpp / ggml](https://github.com/ggml-org/llama.cpp)** — Georgi Gerganov & llama.cpp Contributors
-  Zenz モデルのローカル推論ランタイム（MIT License）。
+  Zenz 모델 로컬 추론 런타임(MIT License).
 - **[Sumire（KazumaProject/JapaneseKeyboard）](https://github.com/KazumaProject/JapaneseKeyboard)** — **Kazuma Naka** ([@KazumaProject](https://github.com/KazumaProject))
-  グライド入力のデコードエンジン（MIT License / [sumire-glide](https://github.com/KazumaProject/sumire-glide) は Apache-2.0）、グライドモデル [sumire-glide-v1](https://huggingface.co/KazumaNaka/sumire-glide-v1)（Apache-2.0）および読み言語モデル [sumire-glide-ja-synth](https://huggingface.co/datasets/KazumaNaka/sumire-glide-ja-synth)（[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)）。モデル2点は無改変で再配布、エンジンは JNI 連携などのため一部改変（詳細は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。
+  글라이드 입력 디코드 엔진(MIT / [sumire-glide](https://github.com/KazumaProject/sumire-glide) Apache-2.0), 모델 [sumire-glide-v1](https://huggingface.co/KazumaNaka/sumire-glide-v1)(Apache-2.0), 읽기 언어 모델 [sumire-glide-ja-synth](https://huggingface.co/datasets/KazumaNaka/sumire-glide-ja-synth)([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)).
 - **[Meltype](https://github.com/yksr-melt/Meltype)** — Meltype Contributors
-  日本語と英語の自動判別の処理と辞書（GPL-3.0-or-later）。Java へ移植し、Mozkey と文節編集バーに合わせて改変しています。辞書には JMdict（EDRDG、CC BY-SA 4.0）、SCOWL、Unicode CLDR、Mozc 辞書、SKK 辞書（SKK-JISYO.jinmei）に由来するものを含みます（詳細は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。
+  일본어·영어 자동 판별 로직 및 사전(GPL-3.0-or-later; JMdict, SCOWL, Unicode CLDR, Mozc 사전, SKK-JISYO.jinmei 유래 포함).
 - **[Morphe](https://github.com/MorpheApp)** — Morphe Contributors
-  Android パッチ適用フレームワークおよびビルドツールチェーン（GPL-3.0）。
+  Android 패치 적용 프레임워크 및 빌드 툴체인(GPL-3.0).
 - **[liquid-glass](https://github.com/bilalgursen/liquid-glass)** — **Bilal Abdullah Gürşen** ([@bilalgursen](https://github.com/bilalgursen))
-  「液体ガラス」の見た目と動きの手本（MIT License）。屈折の計算式や動きの数値を Android 向けに書き直して使っています。その元になった [Glisse](https://github.com/0kzh/glisse)、[unzoid/liquid-glass](https://github.com/unzoid/liquid-glass)、[Glass-HQ/liquid-glass](https://github.com/Glass-HQ/liquid-glass) と、設計時に参照した [AndroidLiquidGlassView](https://github.com/QmDeve/AndroidLiquidGlassView)（いずれも MIT License）については [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。
+  리퀴드 글래스 참고 구현(MIT License). 관련 프로젝트([Glisse](https://github.com/0kzh/glisse), [unzoid/liquid-glass](https://github.com/unzoid/liquid-glass), [Glass-HQ/liquid-glass](https://github.com/Glass-HQ/liquid-glass), [AndroidLiquidGlassView](https://github.com/QmDeve/AndroidLiquidGlassView)) 안내는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 참고.
 - **[Lucide Icons](https://lucide.dev)** — Lucide Contributors
-  設定画面・文節編集バーで使用しているベクターアイコン（ISC License）。
+  설정 화면·문절 편집 바 아이콘(ISC License).
 
 ---
 
-## ライセンス
+## 라이선스
 
-- 本リポジトリのパッチソースは **GNU General Public License v3.0** ([LICENSE](LICENSE)) の下で公開されています。
-- 同梱・配布される各コンポーネント（PixelBoard、Mozkey / Mozc、NAIST・ICOT 辞書条項、沖縄辞書、`llama.cpp`、Zenz モデル、Sumire、Meltype とその辞書、液体ガラスの計算式の元になった各プロジェクト、Lucide、Gson、smali/dexlib2）の著作権表示・ライセンス全文・免責事項は **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)** を参照してください。
+- 이 저장소의 패치 소스는 **GNU General Public License v3.0** ([LICENSE](LICENSE)) 하에 공개됩니다.
+- 포함된 각 구성 요소의 저작권 표시·라이선스 전문·면책 사항은 **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**를 참고하세요.
