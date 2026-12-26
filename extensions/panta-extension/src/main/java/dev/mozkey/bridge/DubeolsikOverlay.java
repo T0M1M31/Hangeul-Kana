@@ -200,6 +200,23 @@ final class DubeolsikOverlay {
     /** Hard reset on editor switch or deactivation. Any thread. */
     static void resetEngine() {
         engine.reset();
+        invalidateOverlay();
+    }
+
+    /**
+     * Returns the Hangul jamo to preview in-editor while a deferred {@code d}/{@code s}/{@code t}
+     * is held and no synthetic tap step is queued, or {@code null} otherwise. Any thread.
+     */
+    static String pendingPreviewForEditor() {
+        if (!active || !tapQueue.isEmpty() || drainScheduled || upgradeInFlight) return null;
+        char pending = engine.deferredSingleKey();
+        return pending != 0 ? DubeolsikTable.labelFor(pending) : null;
+    }
+
+    /** Safely requests a redraw of the overlay view from any thread. */
+    static void invalidateOverlay() {
+        OverlayView v = overlay;
+        if (v != null) v.postInvalidate();
     }
 
     /**
@@ -228,6 +245,7 @@ final class DubeolsikOverlay {
     private static void deactivate() {
         boolean wasActive = active;
         clearQueue();
+        SoftCommit.clearDubeolPreview(true);
         active = false;
         keys.clear();
         anchors.clear();
@@ -239,6 +257,18 @@ final class DubeolsikOverlay {
         restoreHiddenTextViews(null);
         restoreMiddleRowLayout();
         if (wasActive && overlay != null) overlay.invalidate();
+    }
+
+    /** Syncs the in-editor composing preview with the currently held deferred d/s/t consonant. */
+    private static void syncPreview() {
+        if (!active || !tapQueue.isEmpty() || drainScheduled || upgradeInFlight) return;
+        char pending = engine.deferredSingleKey();
+        if (pending != 0) {
+            String jamo = DubeolsikTable.labelFor(pending);
+            if (jamo != null) SoftCommit.setDubeolPreview(jamo);
+        } else if (SoftCommit.hasDubeolPreview()) {
+            SoftCommit.clearDubeolPreview(true);
+        }
     }
 
     private static void clearQueue() {
@@ -788,11 +818,14 @@ final class DubeolsikOverlay {
             flushPendingRollover();
             flushQueueNow();
             DubeolsikEngine.Action act = engine.backspace();
-            if (overlay != null) overlay.invalidate();
             if (act.consumed) {
+                SoftCommit.clearDubeolPreview(true);
+                if (overlay != null) overlay.invalidate();
                 swallowPointers.add(pid);
                 return true;
             }
+            if (SoftCommit.hasDubeolPreview()) SoftCommit.clearDubeolPreview(true);
+            if (overlay != null) overlay.invalidate();
             return false;
         }
 
@@ -815,8 +848,11 @@ final class DubeolsikOverlay {
         DubeolsikEngine.Action act = engine.flush();
         if (!act.romaji.isEmpty()) {
             enqueueAction(act);
+            flushQueueNow();
+        } else {
+            flushQueueNow();
+            if (SoftCommit.hasDubeolPreview()) SoftCommit.clearDubeolPreview(true);
         }
-        flushQueueNow();
         if (overlay != null) overlay.invalidate();
     }
 
@@ -851,7 +887,13 @@ final class DubeolsikOverlay {
 
     private static void fireKey(char letter) {
         DubeolsikEngine.Action act = engine.feedKey(letter);
+        boolean hasTaps = act.bs > 0 || !act.romaji.isEmpty();
         enqueueAction(act);
+        if (!hasTaps) {
+            syncPreview();
+        } else if (tapQueue.isEmpty() && !drainScheduled && !upgradeInFlight && !SoftCommit.hasDubeolPreview()) {
+            syncPreview();
+        }
         if (overlay != null) overlay.invalidate();
     }
 
@@ -972,6 +1014,10 @@ final class DubeolsikOverlay {
             executeStep(step);
         }
         upgradeInFlight = false;
+        if (!SoftCommit.hasDubeolPreview() && engine.deferredSingleKey() != 0) {
+            syncPreview();
+        }
+        if (overlay != null) overlay.invalidate();
     }
 
     private static void executeStep(TapStep step) {
@@ -1065,6 +1111,7 @@ final class DubeolsikOverlay {
             float insetX = dp(2.5f);
             float insetY = dp(4f);
             char pendingDeferred = engine.deferredSingleKey();
+            boolean showKeyFallbackBar = pendingDeferred != 0 && !SoftCommit.hasDubeolPreview();
             float barHalfW = dp(7f);
             float barH = dp(2.5f);
 
@@ -1098,8 +1145,8 @@ final class DubeolsikOverlay {
                 float baseline = a.cy - (fm.ascent + fm.descent) * 0.5f;
                 canvas.drawText(jamo, a.cx, baseline, textPaint);
 
-                // Subtle bottom accent bar while d/s/t (`ん`/`っ`) is held in buffer.
-                if (c == pendingDeferred) {
+                // Fallback bottom accent bar only when in-editor preview could not be shown.
+                if (showKeyFallbackBar && c == pendingDeferred) {
                     float barBottom = a.keyRect.bottom - dp(7f);
                     scratch.set(a.cx - barHalfW, barBottom - barH, a.cx + barHalfW, barBottom);
                     pressPaint.setColor((0xB0 << 24) | (accent & 0x00FFFFFF));
