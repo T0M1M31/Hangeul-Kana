@@ -54,8 +54,8 @@ final class DubeolsikOverlay {
     private static final int HALF_ASCII = 3;
     private static final int FULL_ASCII = 4;
     private static final String MIDDLE_ROW = "asdfghjkl";
-    /** Settle delay (ms) between an upgrade Backspace and its replacement romaji taps. */
-    private static final long UPGRADE_SETTLE_MS = 28L;
+    /** Settle delay (ms) between a 3-stroke upgrade Backspace (e.g. お->わ) and replacement taps. */
+    private static final long UPGRADE_SETTLE_MS = 40L;
 
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final DubeolsikEngine engine = new DubeolsikEngine();
@@ -204,11 +204,13 @@ final class DubeolsikOverlay {
 
     /**
      * Called from {@link SegmentStrip#onSentenceClosed()}. Ignores closes caused by our own
-     * in-flight upgrade Backspace (e.g. deleting the 1st char {@code っ}/{@code ん} before
-     * injecting its replacement) so multi-step states like {@code dh -> dhk} stay intact.
+     * in-flight upgrade Backspace or while an unemitted consonant (including deferred
+     * {@code d}/{@code s}/{@code t}) is held in {@code buf}, so starting a new word is never
+     * wiped by a late sentence-close callback.
      */
     static void onSentenceClosed() {
         if (Glide.isInjecting() || upgradeInFlight) return;
+        if (!engine.pendingBuf().isEmpty() && engine.pendingEmitted().isEmpty()) return;
         engine.reset();
     }
 
@@ -759,9 +761,7 @@ final class DubeolsikOverlay {
 
     private static boolean handlePointerDown(int pid, float x, float y) {
         if (SegmentStrip.onStrip(x, y)) {
-            flushPendingRollover();
-            flushQueueNow();
-            engine.reset();
+            flushPendingConsonant();
             return false;
         }
 
@@ -783,11 +783,12 @@ final class DubeolsikOverlay {
             return true;
         }
 
-        // Backspace: cancel unemitted bare consonant silently; otherwise flush queue & pass to Gboard.
+        // Backspace: cancel unemitted consonant (including held d/s/t) silently; otherwise flush & pass.
         if (backspace != null && backspace.contains(x, y)) {
             flushPendingRollover();
             flushQueueNow();
             DubeolsikEngine.Action act = engine.backspace();
+            if (overlay != null) overlay.invalidate();
             if (act.consumed) {
                 swallowPointers.add(pid);
                 return true;
@@ -801,13 +802,22 @@ final class DubeolsikOverlay {
             return true;
         }
 
-        // Any other key (Space, Enter, あa, ?123, punctuation, globe, Shift):
-        // flush queued taps first so order is preserved, then reset state and pass through.
-        flushPendingRollover();
-        flushQueueNow();
-        engine.reset();
+        // Any other key (Space, Enter, あa, ?123, punctuation, globe, Shift, candidate bar):
+        // flush any held d/s/t (`ん`/`っ`) + queued taps synchronously BEFORE Gboard sees this touch.
+        flushPendingConsonant();
         stale = true;
         return false;
+    }
+
+    /** Flushes any held roll-over finger, any held deferred d/s/t (`ん`/`っ`), and any queued taps. */
+    private static void flushPendingConsonant() {
+        flushPendingRollover();
+        DubeolsikEngine.Action act = engine.flush();
+        if (!act.romaji.isEmpty()) {
+            enqueueAction(act);
+        }
+        flushQueueNow();
+        if (overlay != null) overlay.invalidate();
     }
 
     private static boolean handlePointerUp(int pid, float x, float y) {
@@ -841,6 +851,11 @@ final class DubeolsikOverlay {
 
     private static void fireKey(char letter) {
         DubeolsikEngine.Action act = engine.feedKey(letter);
+        enqueueAction(act);
+        if (overlay != null) overlay.invalidate();
+    }
+
+    private static void enqueueAction(DubeolsikEngine.Action act) {
         if (act.bs == 0 && act.romaji.isEmpty()) return;
 
         List<RectF> bsTaps = null;
@@ -869,24 +884,51 @@ final class DubeolsikOverlay {
                         directFallback = "ー";
                     }
                 }
-            } else {
-                romaTaps = new ArrayList<>(act.romaji.length());
+            } else if (act.romaji.indexOf('-') >= 0) {
+                // Multi-kana emission that includes a trailing `-` (e.g. held `d`/`s`/`t` flushed
+                // before standalone `m` -> `ー`, though `dm`/`sm`/`tm` combine directly): split cleanly.
+                StringBuilder bufRoma = new StringBuilder();
+                if (bsTaps != null) {
+                    upgradeInFlight = true;
+                    tapQueue.addLast(new TapStep(0L, bsTaps, false, null));
+                }
+                long nextDelay = bsTaps != null ? UPGRADE_SETTLE_MS : 0L;
                 for (int i = 0; i < act.romaji.length(); i++) {
                     char rc = act.romaji.charAt(i);
-                    RectF r = tapRectFor(rc);
-                    if (r == null) {
-                        MozkeyBridge.trace("dubeolsik missing target key '" + rc + "'");
-                        return;
+                    if (rc == '-') {
+                        if (bufRoma.length() > 0) {
+                            List<RectF> part = resolveRomajiTaps(bufRoma.toString());
+                            if (part == null) return;
+                            tapQueue.addLast(new TapStep(nextDelay, part, false, null));
+                            nextDelay = 0L;
+                            bufRoma.setLength(0);
+                        }
+                        if (hiddenDashView != null && dashTapRect != null) {
+                            tapQueue.addLast(new TapStep(nextDelay, Collections.singletonList(dashTapRect), true, null));
+                        } else if (keys.get('-') != null) {
+                            tapQueue.addLast(new TapStep(nextDelay, Collections.singletonList(keys.get('-')), false, null));
+                        } else {
+                            tapQueue.addLast(new TapStep(nextDelay, Collections.emptyList(), false, "ー"));
+                        }
+                        nextDelay = 0L;
+                    } else {
+                        bufRoma.append(rc);
                     }
-                    romaTaps.add(r);
                 }
+                if (bufRoma.length() > 0) {
+                    List<RectF> part = resolveRomajiTaps(bufRoma.toString());
+                    if (part == null) return;
+                    tapQueue.addLast(new TapStep(nextDelay, part, false, null));
+                }
+                if (!drainScheduled) drainNextStep();
+                return;
+            } else {
+                romaTaps = resolveRomajiTaps(act.romaji);
+                if (romaTaps == null) return;
             }
         }
 
         if (bsTaps != null && (romaTaps != null || directFallback != null)) {
-            // Upgrade (e.g. っ -> BS + sa, ん -> BS + na): separate BS and replacement by a short
-            // settle gap on the FIFO queue so async/WebView editors finish deleting before opening
-            // the replacement composition.
             upgradeInFlight = true;
             tapQueue.addLast(new TapStep(0L, bsTaps, false, null));
             tapQueue.addLast(new TapStep(UPGRADE_SETTLE_MS, romaTaps, needsHiddenDash, directFallback));
@@ -899,6 +941,20 @@ final class DubeolsikOverlay {
         if (!drainScheduled) {
             drainNextStep();
         }
+    }
+
+    private static List<RectF> resolveRomajiTaps(String romaji) {
+        List<RectF> taps = new ArrayList<>(romaji.length());
+        for (int i = 0; i < romaji.length(); i++) {
+            char rc = romaji.charAt(i);
+            RectF r = tapRectFor(rc);
+            if (r == null) {
+                MozkeyBridge.trace("dubeolsik missing target key '" + rc + "'");
+                return null;
+            }
+            taps.add(r);
+        }
+        return taps;
     }
 
     private static void drainNextStep() {
@@ -1008,6 +1064,9 @@ final class DubeolsikOverlay {
             float corner = dp(6);
             float insetX = dp(2.5f);
             float insetY = dp(4f);
+            char pendingDeferred = engine.deferredSingleKey();
+            float barHalfW = dp(7f);
+            float barH = dp(2.5f);
 
             for (Map.Entry<Character, LabelAnchor> e : anchors.entrySet()) {
                 char c = e.getKey();
@@ -1038,6 +1097,14 @@ final class DubeolsikOverlay {
                 Paint.FontMetrics fm = textPaint.getFontMetrics();
                 float baseline = a.cy - (fm.ascent + fm.descent) * 0.5f;
                 canvas.drawText(jamo, a.cx, baseline, textPaint);
+
+                // Subtle bottom accent bar while d/s/t (`ん`/`っ`) is held in buffer.
+                if (c == pendingDeferred) {
+                    float barBottom = a.keyRect.bottom - dp(7f);
+                    scratch.set(a.cx - barHalfW, barBottom - barH, a.cx + barHalfW, barBottom);
+                    pressPaint.setColor((0xB0 << 24) | (accent & 0x00FFFFFF));
+                    canvas.drawRoundRect(scratch, barH * 0.5f, barH * 0.5f, pressPaint);
+                }
             }
         }
     }

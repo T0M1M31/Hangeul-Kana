@@ -255,6 +255,11 @@ final class DubeolsikTable {
         }
     }
 
+    /** Returns true for 1-key consonant kana ({@code d}/{@code s} -> {@code ん}, {@code t} -> {@code っ}) held in buffer. */
+    static boolean isDeferredSingle(String seq) {
+        return "d".equals(seq) || "s".equals(seq) || "t".equals(seq);
+    }
+
     /** Returns the Hangul 2-beolsik display label for ASCII letter {@code 'a'..'z'}, or null. */
     static String labelFor(char qwertyLower) {
         if (qwertyLower >= 'a' && qwertyLower <= 'z') {
