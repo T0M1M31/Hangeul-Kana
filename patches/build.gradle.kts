@@ -165,12 +165,12 @@ val generateGboardVersionBindings = tasks.register<GenerateTargetBindingsTask>(
 
 patches {
     about {
-        name = "Panta-Morphe Patches"
-        description = "Combined PixelBoard + Mozkey/Zenz Japanese IME Morphe patches for Gboard."
-        source = "https://github.com/nanbeimerco/Panta-Morphe"
-        author = "nanbeimerco / Akshay Kadam"
-        contact = "https://github.com/nanbeimerco/Panta-Morphe/issues"
-        website = "https://github.com/nanbeimerco/Panta-Morphe"
+        name = "Hangeul-Kana Patches"
+        description = "Korean 2-beolsik Hangul-to-Japanese kana input + PixelBoard + Mozkey/Zenz Morphe patches for Gboard."
+        source = "https://github.com/T0M1M31/Hangeul-Kana"
+        author = "T0M1M31 / nanbeimerco / Akshay Kadam"
+        contact = "https://github.com/T0M1M31/Hangeul-Kana/issues"
+        website = "https://github.com/T0M1M31/Hangeul-Kana"
         license = "GPLv3"
     }
 }
