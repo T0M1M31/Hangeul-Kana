@@ -10,7 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.Test;
 
-/** Unit tests for DubeolsikTable and DubeolsikEngine (1:1 port of POC-1). */
+/** Unit tests for DubeolsikTable and DubeolsikEngine (buffer-hold d/s/t + 1:1 port of POC-1). */
 public class DubeolsikEngineTest {
     private static final Map<String, Character> ROMAJI_TO_KANA = new HashMap<>();
     private static final Set<String> ROMAJI_PREFIXES = new HashSet<>();
@@ -25,11 +25,52 @@ public class DubeolsikEngineTest {
         }
     }
 
-    private static String runKeys(String keys) {
+    private static final class RunResult {
+        final String text;
+        final int upgradeBs;
+
+        RunResult(String text, int upgradeBs) {
+            this.text = text;
+            this.upgradeBs = upgradeBs;
+        }
+    }
+
+    private static void applyAction(
+            DubeolsikEngine.Action act,
+            StringBuilder direct,
+            StringBuilder sim,
+            StringBuilder pendingRoma) {
+        for (int b = 0; b < act.bs; b++) {
+            if (direct.length() > 0) direct.deleteCharAt(direct.length() - 1);
+            if (pendingRoma.length() > 0) pendingRoma.deleteCharAt(pendingRoma.length() - 1);
+            else if (sim.length() > 0) sim.deleteCharAt(sim.length() - 1);
+        }
+        if (!act.kana.isEmpty()) direct.append(act.kana);
+        if (act.passthrough != 0) direct.append(act.passthrough);
+
+        for (int j = 0; j < act.romaji.length(); j++) {
+            pendingRoma.append(act.romaji.charAt(j));
+            String cand = pendingRoma.toString();
+            Character kana = ROMAJI_TO_KANA.get(cand);
+            if (kana != null) {
+                sim.append(kana.charValue());
+                pendingRoma.setLength(0);
+            } else {
+                assertTrue("invalid romaji: " + cand, ROMAJI_PREFIXES.contains(cand));
+            }
+        }
+        if (act.passthrough != 0) {
+            assertEquals("unflushed romaji", 0, pendingRoma.length());
+            sim.append(act.passthrough);
+        }
+    }
+
+    private static RunResult runKeysDetailed(String keys) {
         DubeolsikEngine eng = new DubeolsikEngine();
         StringBuilder direct = new StringBuilder();
         StringBuilder sim = new StringBuilder();
         StringBuilder pendingRoma = new StringBuilder();
+        int upgradeBs = 0;
 
         for (int i = 0; i < keys.length(); ) {
             DubeolsikEngine.Action act;
@@ -40,35 +81,19 @@ public class DubeolsikEngineTest {
                 act = eng.feedKey(keys.charAt(i));
                 i++;
                 assertTrue("upgrade bs > 1", act.bs <= 1);
+                upgradeBs += act.bs;
             }
-
-            for (int b = 0; b < act.bs; b++) {
-                if (direct.length() > 0) direct.deleteCharAt(direct.length() - 1);
-                if (pendingRoma.length() > 0) pendingRoma.deleteCharAt(pendingRoma.length() - 1);
-                else if (sim.length() > 0) sim.deleteCharAt(sim.length() - 1);
-            }
-            if (!act.kana.isEmpty()) direct.append(act.kana);
-            if (act.passthrough != 0) direct.append(act.passthrough);
-
-            for (int j = 0; j < act.romaji.length(); j++) {
-                pendingRoma.append(act.romaji.charAt(j));
-                String cand = pendingRoma.toString();
-                Character kana = ROMAJI_TO_KANA.get(cand);
-                if (kana != null) {
-                    sim.append(kana.charValue());
-                    pendingRoma.setLength(0);
-                } else {
-                    assertTrue("invalid romaji: " + cand, ROMAJI_PREFIXES.contains(cand));
-                }
-            }
-            if (act.passthrough != 0) {
-                assertEquals("unflushed romaji", 0, pendingRoma.length());
-                sim.append(act.passthrough);
-            }
+            applyAction(act, direct, sim, pendingRoma);
         }
+        applyAction(eng.flush(), direct, sim, pendingRoma);
+
         assertEquals("leftover romaji", 0, pendingRoma.length());
         assertEquals("direct vs simulated romaji", direct.toString(), sim.toString());
-        return direct.toString();
+        return new RunResult(direct.toString(), upgradeBs);
+    }
+
+    private static String runKeys(String keys) {
+        return runKeysDetailed(keys).text;
     }
 
     @Test
@@ -77,8 +102,14 @@ public class DubeolsikEngineTest {
         assertEquals("とおみめい", runKeys("xhdhalapdl"));
         assertEquals("わたし", runKeys("dhkxktl"));
         assertEquals("にほん", runKeys("slghs"));
-        assertEquals("あんない", runKeys("dksskdl")); // dk s sk dl
+        assertEquals("にほんご", runKeys("slghsrh"));
+        assertEquals("さんぽ", runKeys("tksvh"));
+        assertEquals("あんない", runKeys("dksskdl"));
         assertEquals("がっこう", runKeys("rktzhdn"));
+        assertEquals("ずっと", runKeys("wmtxh"));
+        assertEquals("さっか", runKeys("tktzk"));
+        assertEquals("いっしょ", runKeys("dltty"));
+        assertEquals("いっしゃ", runKeys("dltti"));
         assertEquals("びょういん", runKeys("qydndls"));
         assertEquals("さんびゃく", runKeys("tksqizn"));
         assertEquals("ふぃ", runKeys("gnl"));
@@ -89,6 +120,35 @@ public class DubeolsikEngineTest {
         assertEquals("んー", runKeys("smm"));
         assertEquals("ぅー", runKeys("nm"));
         assertEquals("つゔづぢ", runKeys("cmqmememl"));
+    }
+
+    @Test
+    public void deferredSingleBufferHoldUsesZeroBsAndFlushesCleanly() {
+        String[][] zeroBsCases = {
+            {"dk", "あ"}, {"sk", "な"}, {"tk", "さ"}, {"tl", "し"},
+            {"ti", "しゃ"}, {"do", "ゑ"}, {"sm", "ん"}, {"tm", "す"},
+        };
+        for (String[] tc : zeroBsCases) {
+            RunResult res = runKeysDetailed(tc[0]);
+            assertEquals(tc[1], res.text);
+            assertEquals("expected 0 BS for " + tc[0], 0, res.upgradeBs);
+        }
+
+        // Trailing deferred d/s/t flushed before Space / Enter / punctuation
+        assertEquals("あっ ", runKeys("dkt "));
+        assertEquals("あっ\n", runKeys("dkt\n"));
+        assertEquals("ん ", runKeys("s "));
+        assertEquals("ん\n", runKeys("d\n"));
+        assertEquals("っ.", runKeys("t."));
+
+        // Repeated deferred consonants
+        assertEquals("っさ", runKeys("ttk"));
+        assertEquals("んあ", runKeys("ddk"));
+        assertEquals("んな", runKeys("ssk"));
+
+        // 3-stroke upgrades
+        assertEquals("ゐ", runKeys("dml"));
+        assertEquals("わ", runKeys("dhk"));
     }
 
     @Test
@@ -115,14 +175,22 @@ public class DubeolsikEngineTest {
         assertEquals("さ", runKeys("tkr<BS>"));
         assertEquals("ぁ", runKeys("dh<BS>k"));
         assertEquals("ぁ", runKeys("t<BS>k"));
+        assertEquals("", runKeys("t<BS>"));
+        assertEquals("ま", runKeys("akt<BS>"));
+        assertEquals("ま", runKeys("aks<BS>"));
+        assertEquals("ま", runKeys("akd<BS>"));
         assertEquals("ふ", runKeys("gnl<BS>"));
         assertEquals("ば", runKeys("rqk"));
         assertEquals("", runKeys("jou"));
+        assertEquals("っ", runKeys("tu"));
+        assertEquals("ん", runKeys("sj"));
         assertEquals("あ", runKeys("dk"));
 
         DubeolsikEngine eng = new DubeolsikEngine();
-        eng.feedKey('r');
+        eng.feedKey('t');
+        assertEquals('t', eng.deferredSingleKey());
         assertTrue(eng.backspace().consumed);
+        assertEquals(0, eng.deferredSingleKey());
         assertFalse(eng.backspace().consumed);
     }
 }
