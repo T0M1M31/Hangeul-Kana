@@ -2,20 +2,24 @@ package dev.mozkey.bridge;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.inputmethod.InputConnection;
 import android.widget.FrameLayout;
+import android.widget.PopupWindow;
 import android.widget.TextView;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -63,6 +67,8 @@ final class DubeolsikOverlay {
     private static Glide.Frame frame;
     private static View gboard;
     private static OverlayView overlay;
+    private static PopupWindow previewWindow;
+    private static PreviewBadgeView previewBadge;
     private static boolean enabled;
     private static boolean active;
     private static boolean stale = true;
@@ -200,6 +206,7 @@ final class DubeolsikOverlay {
     /** Hard reset on editor switch or deactivation. Any thread. */
     static void resetEngine() {
         engine.reset();
+        postSyncPreview();
     }
 
     /**
@@ -212,10 +219,12 @@ final class DubeolsikOverlay {
         if (Glide.isInjecting() || upgradeInFlight) return;
         if (!engine.pendingBuf().isEmpty() && engine.pendingEmitted().isEmpty()) return;
         engine.reset();
+        postSyncPreview();
     }
 
-    /** LongPress popup took this touch: cancel any pending key tap in the overlay. */
+    /** LongPress popup took this touch: cancel any pending key tap and hide preview badge. */
     static void dropTouch() {
+        dismissPreviewPopup();
         if (downKeys.isEmpty()) return;
         swallowPointers.addAll(downKeys.keySet());
         downKeys.clear();
@@ -227,6 +236,7 @@ final class DubeolsikOverlay {
 
     private static void deactivate() {
         boolean wasActive = active;
+        dismissPreviewPopup();
         clearQueue();
         active = false;
         keys.clear();
@@ -495,7 +505,10 @@ final class DubeolsikOverlay {
         }
         anchors.clear();
         anchors.putAll(nextAnchors);
-        if (changed && overlay != null) overlay.invalidate();
+        if (changed) {
+            if (overlay != null) overlay.invalidate();
+            syncPreviewPopup();
+        }
         return true;
     }
 
@@ -788,6 +801,7 @@ final class DubeolsikOverlay {
             flushPendingRollover();
             flushQueueNow();
             DubeolsikEngine.Action act = engine.backspace();
+            syncPreviewPopup();
             if (overlay != null) overlay.invalidate();
             if (act.consumed) {
                 swallowPointers.add(pid);
@@ -817,6 +831,7 @@ final class DubeolsikOverlay {
             enqueueAction(act);
         }
         flushQueueNow();
+        syncPreviewPopup();
         if (overlay != null) overlay.invalidate();
     }
 
@@ -852,6 +867,7 @@ final class DubeolsikOverlay {
     private static void fireKey(char letter) {
         DubeolsikEngine.Action act = engine.feedKey(letter);
         enqueueAction(act);
+        syncPreviewPopup();
         if (overlay != null) overlay.invalidate();
     }
 
@@ -972,6 +988,7 @@ final class DubeolsikOverlay {
             executeStep(step);
         }
         upgradeInFlight = false;
+        syncPreviewPopup();
     }
 
     private static void executeStep(TapStep step) {
@@ -1036,6 +1053,190 @@ final class DubeolsikOverlay {
             : TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, c.getResources().getDisplayMetrics());
     }
 
+    // ------------------------------------------------------------------ floating preview popup
+
+    /**
+     * Computes window coordinates {winX, winY} for the floating preview badge PopupWindow so it
+     * sits cleanly above the held key (even on the top row {@code ㅅ}) while staying clamped
+     * horizontally within the keyboard frame and vertically on-screen.
+     */
+    static int[] computeBadgePosition(
+            float keyCx,
+            float keyTop,
+            int frameW,
+            int frameWinX,
+            int frameWinY,
+            int badgeW,
+            int badgeH,
+            int pad,
+            float gap,
+            float margin) {
+        float maxLeft = Math.max(margin, frameW - margin - badgeW);
+        float pillLeft = Math.max(margin, Math.min(keyCx - badgeW * 0.5f, maxLeft));
+        float pillTop = keyTop - badgeH - gap;
+        int winX = frameWinX + Math.round(pillLeft - pad);
+        int winY = Math.max(0, frameWinY + Math.round(pillTop - pad));
+        return new int[] {winX, winY};
+    }
+
+    private static void postSyncPreview() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            syncPreviewPopup();
+            if (overlay != null) overlay.invalidate();
+        } else {
+            main.post(() -> {
+                syncPreviewPopup();
+                if (overlay != null) overlay.invalidate();
+            });
+        }
+    }
+
+    /**
+     * Shows, updates, or dismisses the non-touchable floating pill badge above the held
+     * {@code d}/{@code s}/{@code t} ({@code ㅇ}/{@code ㄴ}/{@code ㅅ}) key. Main thread only.
+     * Never touches {@link InputConnection} or {@link SoftCommit}.
+     */
+    private static void syncPreviewPopup() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            postSyncPreview();
+            return;
+        }
+        char pending = engine.deferredSingleKey();
+        if (!active || pending == 0 || LongPress.holding()
+                || frame == null || !frame.isAttachedToWindow()
+                || frame.getWindowToken() == null
+                || frame.getWindowVisibility() != View.VISIBLE
+                || frame.getWidth() <= 0 || frame.getHeight() <= 0) {
+            dismissPreviewPopup();
+            return;
+        }
+
+        LabelAnchor a = anchors.get(pending);
+        RectF keyRect = a != null ? a.keyRect : keys.get(pending);
+        String jamo = DubeolsikTable.labelFor(pending);
+        if (keyRect == null || jamo == null) {
+            dismissPreviewPopup();
+            return;
+        }
+
+        Context ctx = frame.getContext();
+        int badgeW = Math.round(dp(42f));
+        int badgeH = Math.round(dp(34f));
+        int pad = Math.round(dp(6f));
+        int winW = badgeW + pad * 2;
+        int winH = badgeH + pad * 2;
+        float gap = dp(6f);
+        float margin = dp(4f);
+        float keyCx = a != null ? a.cx : keyRect.centerX();
+        Typeface tf = a != null && a.typeface != null ? a.typeface : Typeface.DEFAULT;
+        int[] palette = SegmentStrip.colors(ctx);
+
+        int[] f = new int[2];
+        frame.getLocationInWindow(f);
+        int[] pos = computeBadgePosition(keyCx, keyRect.top, frame.getWidth(), f[0], f[1],
+            badgeW, badgeH, pad, gap, margin);
+
+        if (previewBadge == null || previewBadge.getContext() != ctx) {
+            dismissPreviewPopup();
+            previewBadge = new PreviewBadgeView(ctx);
+        }
+        previewBadge.configure(jamo, palette, tf, badgeW, badgeH, pad);
+
+        try {
+            if (previewWindow != null && previewWindow.isShowing()) {
+                previewWindow.update(pos[0], pos[1], winW, winH);
+                previewBadge.invalidate();
+            } else {
+                dismissPreviewPopup();
+                if (previewBadge.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) previewBadge.getParent()).removeView(previewBadge);
+                }
+                PopupWindow pw = new PopupWindow(previewBadge, winW, winH);
+                pw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                pw.setTouchable(false);
+                pw.setFocusable(false);
+                pw.setOutsideTouchable(false);
+                pw.setClippingEnabled(false);
+                pw.setAnimationStyle(0);
+                pw.showAtLocation(frame, Gravity.NO_GRAVITY, pos[0], pos[1]);
+                previewWindow = pw;
+            }
+        } catch (Throwable t) {
+            MozkeyBridge.trace("dubeolsik preview popup failed " + t);
+            dismissPreviewPopup();
+        }
+    }
+
+    private static void dismissPreviewPopup() {
+        PopupWindow pw = previewWindow;
+        previewWindow = null;
+        if (pw != null) {
+            try {
+                if (pw.isShowing()) pw.dismiss();
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    /** Theme-aware non-touchable floating pill showing the single held jamo (ㅇ / ㄴ / ㅅ). */
+    private static final class PreviewBadgeView extends View {
+        private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF pill = new RectF();
+        private final RectF shadow = new RectF();
+        private String jamo = "";
+        private int badgeW;
+        private int badgeH;
+        private int pad;
+
+        PreviewBadgeView(Context c) {
+            super(c);
+            setWillNotDraw(false);
+            setClickable(false);
+            setFocusable(false);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            shadowPaint.setStyle(Paint.Style.FILL);
+            fillPaint.setStyle(Paint.Style.FILL);
+            borderPaint.setStyle(Paint.Style.STROKE);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+        }
+
+        void configure(String label, int[] palette, Typeface tf, int w, int h, int p) {
+            jamo = label;
+            badgeW = w;
+            badgeH = h;
+            pad = p;
+            int chip = palette[1];
+            int text = palette[2];
+            int accent = palette[5];
+            boolean dark = SegmentStrip.luminanceOf(palette[0]) < 0.5;
+            int fill = 0xFF000000 | (SegmentStrip.mixColor(chip, accent, dark ? 0.16f : 0.12f) & 0x00FFFFFF);
+            fillPaint.setColor(fill);
+            borderPaint.setColor((0xD8 << 24) | (accent & 0x00FFFFFF));
+            borderPaint.setStrokeWidth(dp(1.5f));
+            shadowPaint.setColor(dark ? 0x55000000 : 0x26000000);
+            textPaint.setColor(text);
+            textPaint.setTypeface(Typeface.create(tf, Typeface.BOLD));
+            textPaint.setTextSize(dp(19f));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (jamo.isEmpty()) return;
+            float r = badgeH * 0.5f;
+            float drop = dp(2f);
+            shadow.set(pad, pad + drop, pad + badgeW, pad + badgeH + drop);
+            canvas.drawRoundRect(shadow, r, r, shadowPaint);
+            pill.set(pad, pad, pad + badgeW, pad + badgeH);
+            canvas.drawRoundRect(pill, r, r, fillPaint);
+            canvas.drawRoundRect(pill, r, r, borderPaint);
+            Paint.FontMetrics fm = textPaint.getFontMetrics();
+            float baseline = pill.centerY() - (fm.ascent + fm.descent) * 0.5f;
+            canvas.drawText(jamo, pill.centerX(), baseline, textPaint);
+        }
+    }
+
     // ------------------------------------------------------------------ drawing
 
     private static final class OverlayView extends View {
@@ -1053,6 +1254,22 @@ final class DubeolsikOverlay {
             textPaint.setTextAlign(Paint.Align.CENTER);
             bgPaint.setStyle(Paint.Style.FILL);
             pressPaint.setStyle(Paint.Style.FILL);
+        }
+
+        @Override
+        protected void onWindowVisibilityChanged(int visibility) {
+            super.onWindowVisibilityChanged(visibility);
+            if (visibility != VISIBLE) {
+                dismissPreviewPopup();
+            } else if (active && engine.deferredSingleKey() != 0) {
+                main.post(DubeolsikOverlay::syncPreviewPopup);
+            }
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            dismissPreviewPopup();
+            super.onDetachedFromWindow();
         }
 
         @Override
