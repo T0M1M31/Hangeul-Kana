@@ -125,8 +125,8 @@ public class DubeolsikEngineTest {
     @Test
     public void deferredSingleBufferHoldUsesZeroBsAndFlushesCleanly() {
         String[][] zeroBsCases = {
-            {"dk", "あ"}, {"sk", "な"}, {"tk", "さ"}, {"tl", "し"},
-            {"ti", "しゃ"}, {"do", "ゑ"}, {"sm", "ん"}, {"tm", "す"},
+            {"dk", "あ"}, {"sk", "な"}, {"ak", "ま"}, {"al", "み"}, {"am", "む"},
+            {"tk", "さ"}, {"tl", "し"}, {"ti", "しゃ"}, {"do", "ゑ"}, {"sm", "ん"}, {"tm", "す"},
         };
         for (String[] tc : zeroBsCases) {
             RunResult res = runKeysDetailed(tc[0]);
@@ -134,17 +134,37 @@ public class DubeolsikEngineTest {
             assertEquals("expected 0 BS for " + tc[0], 0, res.upgradeBs);
         }
 
-        // Trailing deferred d/s/t flushed before Space / Enter / punctuation
+        // Trailing deferred a/d/s/t flushed before Space / Enter / punctuation
         assertEquals("あっ ", runKeys("dkt "));
         assertEquals("あっ\n", runKeys("dkt\n"));
         assertEquals("ん ", runKeys("s "));
         assertEquals("ん\n", runKeys("d\n"));
+        assertEquals("がん ", runKeys("rka "));
+        assertEquals("がん\n", runKeys("rka\n"));
         assertEquals("っ.", runKeys("t."));
 
         // Repeated deferred consonants
         assertEquals("っさ", runKeys("ttk"));
         assertEquals("んあ", runKeys("ddk"));
         assertEquals("んな", runKeys("ssk"));
+        assertEquals("がんま", runKeys("rkaak"));
+        assertEquals("がんあ", runKeys("rkadk"));
+
+        // Doubled non-deferred consonants emit `っ`
+        assertEquals("ばっぐ", runKeys("qkrrn"));
+        assertEquals("べっど", runKeys("qpeeh"));
+        assertEquals("ぐっず", runKeys("rnwwm"));
+        assertEquals("かっぷ", runKeys("zkvvn"));
+        assertEquals("ねっと", runKeys("spxxh"));
+        assertEquals("さっかー", runKeys("tkzzkm"));
+        assertEquals("まっち", runKeys("akccl"));
+        assertEquals("っば", runKeys("qqk"));
+        assertEquals("っは", runKeys("ggk"));
+        assertEquals("っら", runKeys("ffk"));
+        assertEquals("っっが", runKeys("rrrk"));
+        assertEquals("っか", runKeys("rr<BS>zk"));
+        assertEquals("ば", runKeys("rqk"));
+        assertEquals("か", runKeys("rzk"));
 
         // 3-stroke upgrades
         assertEquals("ゐ", runKeys("dml"));
@@ -153,7 +173,7 @@ public class DubeolsikEngineTest {
 
     @Test
     public void tableSizeAndAllPrefixCollisions() {
-        assertEquals(141, DubeolsikTable.KEY_TO_KANA.size());
+        assertEquals(142, DubeolsikTable.KEY_TO_KANA.size());
         for (Map.Entry<String, String> e : DubeolsikTable.KEY_TO_KANA.entrySet()) {
             assertEquals(e.getValue(), runKeys(e.getKey()));
         }
@@ -167,7 +187,7 @@ public class DubeolsikEngineTest {
                 }
             }
         }
-        assertEquals(40, collisions);
+        assertEquals(49, collisions);
     }
 
     @Test
@@ -175,18 +195,27 @@ public class DubeolsikEngineTest {
         assertEquals("さ", runKeys("tkr<BS>"));
         assertEquals("ぁ", runKeys("dh<BS>k"));
         assertEquals("ぁ", runKeys("t<BS>k"));
+        assertEquals("ぁ", runKeys("a<BS>k"));
         assertEquals("", runKeys("t<BS>"));
+        assertEquals("", runKeys("a<BS>"));
         assertEquals("ま", runKeys("akt<BS>"));
         assertEquals("ま", runKeys("aks<BS>"));
         assertEquals("ま", runKeys("akd<BS>"));
+        assertEquals("ま", runKeys("aka<BS>"));
         assertEquals("ふ", runKeys("gnl<BS>"));
         assertEquals("ば", runKeys("rqk"));
         assertEquals("", runKeys("jou"));
+        assertEquals("", runKeys("jj"));
         assertEquals("っ", runKeys("tu"));
         assertEquals("ん", runKeys("sj"));
+        assertEquals("ん", runKeys("aj"));
         assertEquals("あ", runKeys("dk"));
 
         DubeolsikEngine eng = new DubeolsikEngine();
+        eng.feedKey('a');
+        assertEquals('a', eng.deferredSingleKey());
+        assertTrue(eng.backspace().consumed);
+        assertEquals(0, eng.deferredSingleKey());
         eng.feedKey('t');
         assertEquals('t', eng.deferredSingleKey());
         assertTrue(eng.backspace().consumed);
