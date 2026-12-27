@@ -3,11 +3,13 @@ package dev.mozkey.bridge;
 /**
  * Streaming Korean 2-beolsik to Japanese kana state machine.
  *
- * Single-key consonant kana ({@code d}/{@code s} -&gt; {@code ん}, {@code t} -&gt; {@code っ}) are
+ * Single-key consonant kana ({@code a}/{@code d}/{@code s} -&gt; {@code ん}, {@code t} -&gt; {@code っ}) are
  * held in {@code buf} ({@code emitted == ""}) until the next key arrives, so common CV syllables
- * ({@code あ}/{@code な}/{@code さ} rows) emit directly with {@code bs == 0} without triggering
+ * ({@code ま}/{@code あ}/{@code な}/{@code さ} rows) emit directly with {@code bs == 0} without triggering
  * first-character delete/reopen races in async/WebView editors. Non-letter keys and {@link #flush}
- * always emit any held {@code ん}/{@code っ} before passing through.
+ * always emit any held {@code ん}/{@code っ} before passing through. Repeating any other bare consonant
+ * (e.g. {@code rr}, {@code ee}, {@code qq}, {@code zz}, {@code xx}, {@code vv}) emits {@code っ} and
+ * keeps that consonant pending in {@code buf}.
  *
  * Ported 1:1 from {@code poc1/dubeolsik_kana.py}. No Java {@code record} classes are used so
  * the extension DEX stays compatible with D8 without synthetic RecordTag entries.
@@ -49,7 +51,7 @@ final class DubeolsikEngine {
         return emitted;
     }
 
-    /** Returns the held deferred single key ({@code 'd'}, {@code 's'}, or {@code 't'}), or {@code 0}. */
+    /** Returns the held deferred single key ({@code 'a'}, {@code 'd'}, {@code 's'}, or {@code 't'}), or {@code 0}. */
     synchronized char deferredSingleKey() {
         if (emitted.isEmpty() && buf.length() == 1 && DubeolsikTable.isDeferredSingle(buf)) {
             return buf.charAt(0);
@@ -58,7 +60,7 @@ final class DubeolsikEngine {
     }
 
     /**
-     * Flushes any held deferred single ({@code d}/{@code s} -&gt; {@code ん}, {@code t} -&gt; {@code っ})
+     * Flushes any held deferred single ({@code a}/{@code d}/{@code s} -&gt; {@code ん}, {@code t} -&gt; {@code っ})
      * and clears pending state. Called before Space, Enter, punctuation, strip taps, etc.
      */
     synchronized Action flush() {
@@ -106,9 +108,14 @@ final class DubeolsikEngine {
             return transition(cand, "");
         }
 
-        // 2. Finalize previous buffer: flush any held deferred single (`d`/`s`/`t`), drop bare
-        //    non-kana consonant, then evaluate `ch` fresh.
+        // 2. Finalize previous buffer: flush any held deferred single (`a`/`d`/`s`/`t`), or emit
+        //    `っ` when the same non-deferred consonant is repeated (e.g. `rr` -> `っ` + pending `r`),
+        //    drop other bare non-kana consonants, then evaluate `ch` fresh.
         String flushed = pendingDeferredKana();
+        if (flushed.isEmpty() && !buf.isEmpty() && emitted.isEmpty()
+                && buf.length() == 1 && buf.charAt(0) == ch) {
+            flushed = "っ";
+        }
         buf = "";
         emitted = "";
 

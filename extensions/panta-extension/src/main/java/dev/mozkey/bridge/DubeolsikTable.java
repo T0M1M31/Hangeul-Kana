@@ -9,9 +9,10 @@ import java.util.Set;
 /**
  * Korean 2-beolsik (두벌식) to Japanese hiragana &amp; romaji mapping tables.
  *
- * Matches {@code poc1/dubeolsik_kana.py} (128 kana entries / 141 ASCII key sequences):
+ * Matches {@code poc1/dubeolsik_kana.py} (128 kana entries / 142 ASCII key sequences):
  * - Base 50-on table with multi-mapped u-row &amp; yoon aliases.
- * - Sokuon ({@code っ}) on bare / pre-consonant {@code ㅅ} ({@code t}).
+ * - Nasal ({@code ん}) on {@code ㅁ} ({@code a}), {@code ㄴ} ({@code s}), {@code ㅇ} ({@code d}), and {@code 느} ({@code sm}).
+ * - Sokuon ({@code っ}) on bare / pre-consonant {@code ㅅ} ({@code t}), and doubled non-{@code ㅁㄴㅇ} consonants.
  * - Added yoon: {@code びゃ/びゅ/びょ} ({@code 뱌/뷰/뵤}: {@code qi/qb/qy}).
  * - Archaic kana kept: {@code ゐ} ({@code 의}: {@code dml} -&gt; {@code wyi}),
  *   {@code ゑ} ({@code 애}: {@code do} -&gt; {@code wye}).
@@ -112,7 +113,7 @@ final class DubeolsikTable {
         put(m, "ゐ", "dml");
         put(m, "ゑ", "do");
         put(m, "を", "dj");
-        put(m, "ん", "s", "d", "sm");
+        put(m, "ん", "s", "d", "a", "sm");
         put(m, "っ", "t");
         put(m, "ー", "m");
 
@@ -255,9 +256,9 @@ final class DubeolsikTable {
         }
     }
 
-    /** Returns true for 1-key consonant kana ({@code d}/{@code s} -> {@code ん}, {@code t} -> {@code っ}) held in buffer. */
+    /** Returns true for 1-key consonant kana ({@code a}/{@code d}/{@code s} -> {@code ん}, {@code t} -> {@code っ}) held in buffer. */
     static boolean isDeferredSingle(String seq) {
-        return "d".equals(seq) || "s".equals(seq) || "t".equals(seq);
+        return "a".equals(seq) || "d".equals(seq) || "s".equals(seq) || "t".equals(seq);
     }
 
     /** Returns the Hangul 2-beolsik display label for ASCII letter {@code 'a'..'z'}, or null. */

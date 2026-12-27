@@ -1093,7 +1093,7 @@ final class DubeolsikOverlay {
 
     /**
      * Shows, updates, or dismisses the non-touchable floating pill badge above the held
-     * {@code d}/{@code s}/{@code t} ({@code ㅇ}/{@code ㄴ}/{@code ㅅ}) key. Main thread only.
+     * {@code a}/{@code d}/{@code s}/{@code t} ({@code ㅁ}/{@code ㅇ}/{@code ㄴ}/{@code ㅅ}) key. Main thread only.
      * Never touches {@link InputConnection} or {@link SoftCommit}.
      */
     private static void syncPreviewPopup() {
@@ -1177,7 +1177,7 @@ final class DubeolsikOverlay {
         }
     }
 
-    /** Theme-aware non-touchable floating pill showing the single held jamo (ㅇ / ㄴ / ㅅ). */
+    /** Theme-aware non-touchable floating pill showing the single held jamo (ㅁ / ㅇ / ㄴ / ㅅ). */
     private static final class PreviewBadgeView extends View {
         private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1315,7 +1315,7 @@ final class DubeolsikOverlay {
                 float baseline = a.cy - (fm.ascent + fm.descent) * 0.5f;
                 canvas.drawText(jamo, a.cx, baseline, textPaint);
 
-                // Subtle bottom accent bar while d/s/t (`ん`/`っ`) is held in buffer.
+                // Subtle bottom accent bar while a/d/s/t (`ん`/`っ`) is held in buffer.
                 if (c == pendingDeferred) {
                     float barBottom = a.keyRect.bottom - dp(7f);
                     scratch.set(a.cx - barHalfW, barBottom - barH, a.cx + barHalfW, barBottom);
