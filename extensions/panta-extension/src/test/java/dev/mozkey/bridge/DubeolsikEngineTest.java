@@ -12,12 +12,21 @@ import org.junit.Test;
 
 /** Unit tests for DubeolsikTable and DubeolsikEngine (buffer-hold d/s/t + 1:1 port of POC-1). */
 public class DubeolsikEngineTest {
-    private static final Map<String, Character> ROMAJI_TO_KANA = new HashMap<>();
+    private static final Map<String, String> ROMAJI_TO_KANA = new HashMap<>();
     private static final Set<String> ROMAJI_PREFIXES = new HashSet<>();
 
     static {
         for (Map.Entry<Character, String> e : DubeolsikTable.KANA_TO_ROMAJI.entrySet()) {
-            ROMAJI_TO_KANA.put(e.getValue(), e.getKey());
+            String prev = ROMAJI_TO_KANA.put(e.getValue(), String.valueOf(e.getKey()));
+            if (prev != null) throw new IllegalStateException("Duplicate romaji: " + e.getValue());
+            String r = e.getValue();
+            for (int i = 1; i < r.length(); i++) {
+                ROMAJI_PREFIXES.add(r.substring(0, i));
+            }
+        }
+        for (Map.Entry<String, String> e : DubeolsikTable.DIGRAPH_TO_ROMAJI.entrySet()) {
+            String prev = ROMAJI_TO_KANA.put(e.getValue(), e.getKey());
+            if (prev != null) throw new IllegalStateException("Duplicate digraph romaji: " + e.getValue());
             String r = e.getValue();
             for (int i = 1; i < r.length(); i++) {
                 ROMAJI_PREFIXES.add(r.substring(0, i));
@@ -51,9 +60,9 @@ public class DubeolsikEngineTest {
         for (int j = 0; j < act.romaji.length(); j++) {
             pendingRoma.append(act.romaji.charAt(j));
             String cand = pendingRoma.toString();
-            Character kana = ROMAJI_TO_KANA.get(cand);
+            String kana = ROMAJI_TO_KANA.get(cand);
             if (kana != null) {
-                sim.append(kana.charValue());
+                sim.append(kana);
                 pendingRoma.setLength(0);
             } else {
                 assertTrue("invalid romaji: " + cand, ROMAJI_PREFIXES.contains(cand));
@@ -221,5 +230,41 @@ public class DubeolsikEngineTest {
         assertTrue(eng.backspace().consumed);
         assertEquals(0, eng.deferredSingleKey());
         assertFalse(eng.backspace().consumed);
+    }
+
+    @Test
+    public void compactDigraphRomajiAvoidsIntermediateKana() {
+        assertEquals(42, DubeolsikTable.DIGRAPH_TO_ROMAJI.size());
+        for (String roma : ROMAJI_TO_KANA.keySet()) {
+            assertFalse("prefix collision on romaji: " + roma, ROMAJI_PREFIXES.contains(roma));
+        }
+        assertEquals("jo", DubeolsikTable.kanaToRomaji("じょ"));
+        assertEquals("ja", DubeolsikTable.kanaToRomaji("じゃ"));
+        assertEquals("ju", DubeolsikTable.kanaToRomaji("じゅ"));
+        assertEquals("sya", DubeolsikTable.kanaToRomaji("しゃ"));
+        assertEquals("tya", DubeolsikTable.kanaToRomaji("ちゃ"));
+        assertEquals("tye", DubeolsikTable.kanaToRomaji("ちぇ"));
+        assertEquals("kya", DubeolsikTable.kanaToRomaji("きゃ"));
+        assertEquals("byo", DubeolsikTable.kanaToRomaji("びょ"));
+        assertEquals("fa", DubeolsikTable.kanaToRomaji("ふぁ"));
+        assertEquals("thi", DubeolsikTable.kanaToRomaji("てぃ"));
+        assertEquals("dhi", DubeolsikTable.kanaToRomaji("でぃ"));
+        assertEquals("twu", DubeolsikTable.kanaToRomaji("とぅ"));
+        assertEquals("dwu", DubeolsikTable.kanaToRomaji("どぅ"));
+        assertEquals("kwa", DubeolsikTable.kanaToRomaji("くぁ"));
+        assertEquals("xtusyo", DubeolsikTable.kanaToRomaji("っしょ"));
+        assertEquals("nnja", DubeolsikTable.kanaToRomaji("んじゃ"));
+
+        // `카노죠` (`zkshwy`) emits `ka`, `no`, `jo` (no intermediate `zi` -> `じ`/`かの地`).
+        DubeolsikEngine eng = new DubeolsikEngine();
+        StringBuilder emittedRomaji = new StringBuilder();
+        for (char c : "zkshwy".toCharArray()) {
+            DubeolsikEngine.Action act = eng.feedKey(c);
+            assertEquals(0, act.bs);
+            emittedRomaji.append(act.romaji);
+        }
+        assertEquals("", eng.flush().romaji);
+        assertEquals("kanojo", emittedRomaji.toString());
+        assertEquals("かのじょ", runKeys("zkshwy"));
     }
 }
