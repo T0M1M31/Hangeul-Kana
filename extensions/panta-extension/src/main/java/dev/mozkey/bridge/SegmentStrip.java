@@ -72,6 +72,10 @@ public final class SegmentStrip {
     private static InputMethodService service;
     /** True while an in-keyboard EditText (Translate source box, Emoji/GIF search) is active. */
     private static volatile boolean inlineEditorActive;
+    /** True while the strip has (or is refreshing) sentence/glide content; safe to read from any thread. */
+    private static volatile boolean stripActive;
+    /** Tracks last subtype state in fixInsets so transitions to non-Japanese close stale state once. */
+    private static boolean lastNonJapanese;
     /** Keyboard top in Gboard's view, from the last insets (-1: not known yet). */
     private static int keyboardTopInView = -1;
     /** Keyboard colors read off Gboard's view: {background, key, cornerPx}; null until read. */
@@ -244,6 +248,21 @@ public final class SegmentStrip {
                 if (band != null) band.setVisibility(View.GONE);
                 return;
             }
+            boolean nonJapanese = isNonJapaneseSubtype();
+            if (nonJapanese) {
+                if (!lastNonJapanese || stripActive) {
+                    lastNonJapanese = true;
+                    glidePreview = null;
+                    SoftCommit.onNonJapaneseSubtype();
+                }
+                if (strip.getVisibility() != View.INVISIBLE) {
+                    strip.setVisibility(View.INVISIBLE);
+                    GlassLayer.redraw();
+                }
+                if (band != null) band.setVisibility(View.GONE);
+                return;
+            }
+            lastNonJapanese = false;
             int[] loc = new int[2];
             wrapper.getLocationInWindow(loc);
             int keyboardTop = insets.contentTopInsets;
@@ -702,9 +721,10 @@ public final class SegmentStrip {
         float stripTop = lowTop + (highTop - lowTop) * raise;
         if (GlassLayer.active() && stripTop != strip.getTranslationY()) reglass();
         strip.setTranslationY(stripTop);
-        // Show the strip only while there is active content (no blank idle band).
+        // Show the strip only while there is active content on the Japanese keyboard (no blank idle band).
         boolean hasContent = tempAscii || !segments.isEmpty() || glidePreview != null || offering() || noticing();
-        boolean show = !inlineEditorActive && hasContent;
+        if (!tempAscii && segments.isEmpty() && glidePreview == null) stripActive = false;
+        boolean show = !inlineEditorActive && !isNonJapaneseSubtype() && hasContent;
         int vis = show ? View.VISIBLE : View.INVISIBLE;
         if (strip.getVisibility() != vis) {
             strip.setVisibility(vis);
@@ -804,14 +824,44 @@ public final class SegmentStrip {
         }
     }
 
+    /** True only when Gboard's active subtype is explicitly non-Japanese (e.g. Korean, English). */
+    static boolean isNonJapaneseSubtype() {
+        InputMethodService ims = service;
+        if (ims == null) return false;
+        try {
+            android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager)
+                ims.getSystemService(Context.INPUT_METHOD_SERVICE);
+            android.view.inputmethod.InputMethodSubtype st = imm != null ? imm.getCurrentInputMethodSubtype() : null;
+            if (st == null) return false;
+            String lang = st.getLanguageTag();
+            if (lang == null || lang.isEmpty()) lang = st.getLocale();
+            return isNonJapaneseLanguageTag(lang);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Pure language-tag check: empty/null/ja* is Japanese; explicit other locales (ko*, en*, etc.) are non-Japanese. */
+    static boolean isNonJapaneseLanguageTag(String lang) {
+        return lang != null && !lang.isEmpty() && !lang.startsWith("ja");
+    }
+
+    /** Closes the strip if it currently holds or is loading sentence content. Safe from any thread. */
+    static void closeIfOpen() {
+        if (!stripActive) return;
+        onSentenceClosed();
+    }
+
     /** Gboard changed the sentence (any thread). */
     static void onSentenceChanged() {
-        if (isInlineEditorActive()) return;
+        if (isInlineEditorActive() || isNonJapaneseSubtype()) return;
+        stripActive = true;
         main.post(SegmentStrip::refresh);
     }
 
     /** The sentence was committed or abandoned (any thread). */
     static void onSentenceClosed() {
+        stripActive = false;
         DubeolsikOverlay.onSentenceClosed();
         scheduleSample(400);  // between sentences: catches a theme change for the next one
         main.post(() -> {
@@ -834,6 +884,7 @@ public final class SegmentStrip {
             analyzedReadings = null;
             chosen.clear();
             tempAscii = false;
+            if (isNonJapaneseSubtype()) glidePreview = null;
             render();
             Tutorial.closed();
         });
@@ -916,7 +967,7 @@ public final class SegmentStrip {
     // ------------------------------------------------------------------ logic
 
     private static void refresh() {
-        if (WordOffer.capturing()) return;  // what is composed is a field's, not a sentence
+        if (WordOffer.capturing() || isNonJapaneseSubtype()) return;  // not a Japanese sentence
         if (selectAgain >= 0) {
             final int again = selectAgain;
             selectAgain = -1;
@@ -936,6 +987,7 @@ public final class SegmentStrip {
         }
         segments.clear();
         segments.addAll(now);
+        if (!segments.isEmpty() || tempAscii) stripActive = true;
         if (currentReading().length() > longest.length()) longest = currentReading();
         if (completion != null && !completion[4].equals(currentReading())) completion = null;
         render();
@@ -2226,6 +2278,7 @@ public final class SegmentStrip {
         String r = reading == null ? null : reading;
         if (r != null && r.equals(glidePreview)) return;
         glidePreview = r;
+        if (r != null) stripActive = true;
         render();
     }
 

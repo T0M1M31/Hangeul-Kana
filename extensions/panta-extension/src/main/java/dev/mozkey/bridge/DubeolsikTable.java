@@ -53,6 +53,7 @@ final class DubeolsikTable {
     static final Map<String, String> KEY_TO_KANA;
     static final Set<String> STRICT_PREFIXES;
     static final Map<Character, String> KANA_TO_ROMAJI;
+    static final Map<String, String> DIGRAPH_TO_ROMAJI;
 
     static {
         Map<String, String> m = new HashMap<>(256);
@@ -245,6 +246,31 @@ final class DubeolsikTable {
             r.put(row.charAt(0), row.substring(1));
         }
         KANA_TO_ROMAJI = Collections.unmodifiableMap(r);
+
+        // Compact Mozc direct romaji for 2-kana yoon & foreign digraphs (2-3 taps instead of 4-5).
+        // Avoids completing an intermediate standalone kana mid-syllable (e.g. `じょ` -> `jo`
+        // instead of `zixyo`, which completed `じ` -> `かのじ` -> `かの地` before `xyo` arrived).
+        Map<String, String> d = new HashMap<>(64);
+        String[] digraphs = {
+            "きゃkya", "きゅkyu", "きょkyo",
+            "ぎゃgya", "ぎゅgyu", "ぎょgyo",
+            "しゃsya", "しゅsyu", "しょsyo",
+            "じゃja", "じゅju", "じょjo",
+            "ちゃtya", "ちゅtyu", "ちょtyo", "ちぇtye",
+            "にゃnya", "にゅnyu", "にょnyo",
+            "ひゃhya", "ひゅhyu", "ひょhyo",
+            "びゃbya", "びゅbyu", "びょbyo",
+            "ぴゃpya", "ぴゅpyu", "ぴょpyo",
+            "みゃmya", "みゅmyu", "みょmyo",
+            "りゃrya", "りゅryu", "りょryo",
+            "てぃthi", "でぃdhi", "とぅtwu", "どぅdwu",
+            "ふぁfa", "ふぃfi", "ふぇfe",
+            "くぁkwa",
+        };
+        for (String row : digraphs) {
+            d.put(row.substring(0, 2), row.substring(2));
+        }
+        DIGRAPH_TO_ROMAJI = Collections.unmodifiableMap(d);
     }
 
     private static void put(Map<String, String> map, String kana, String... keys) {
@@ -269,14 +295,28 @@ final class DubeolsikTable {
         return null;
     }
 
-    /** Converts a hiragana string to per-kana romaji key taps, or null if any kana is unknown. */
+    /**
+     * Converts a hiragana string to Mozc romaji key taps, matching 2-char yoon/foreign digraphs
+     * first so multi-char kana never emit an intermediate standalone kana, or null if unknown.
+     */
     static String kanaToRomaji(String kana) {
         if (kana == null || kana.isEmpty()) return "";
         StringBuilder out = new StringBuilder(kana.length() * 2);
-        for (int i = 0; i < kana.length(); i++) {
+        int i = 0;
+        int n = kana.length();
+        while (i < n) {
+            if (i + 2 <= n) {
+                String di = DIGRAPH_TO_ROMAJI.get(kana.substring(i, i + 2));
+                if (di != null) {
+                    out.append(di);
+                    i += 2;
+                    continue;
+                }
+            }
             String roma = KANA_TO_ROMAJI.get(kana.charAt(i));
             if (roma == null) return null;
             out.append(roma);
+            i++;
         }
         return out.toString();
     }

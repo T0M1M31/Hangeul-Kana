@@ -115,7 +115,11 @@ public final class SoftCommit extends InputConnectionWrapper {
         synchronized (LOCK) {
             if (ic != currentTarget) {
                 // Another editor (or the same one restarted): any open sentence belongs to the old one.
-                if (current != null && current.start >= 0) SegmentStrip.onSentenceClosed();
+                if (current != null && current.start >= 0) {
+                    SegmentStrip.onSentenceClosed();
+                } else {
+                    SegmentStrip.closeIfOpen();
+                }
                 DubeolsikOverlay.resetEngine();
                 currentTarget = ic;
                 current = new SoftCommit(ic);
@@ -179,11 +183,15 @@ public final class SoftCommit extends InputConnectionWrapper {
         }
         selStart = ss;
         selEnd = se;
-        if (passThroughInline() || native_ || cs >= 0) {
-            if (passThroughInline() && start >= 0) {
+        boolean nonJapanese = SegmentStrip.isNonJapaneseSubtype();
+        if (passThroughInline() || nonJapanese || native_ || cs >= 0) {
+            if (start >= 0) {
+                if (beforeSentence != null) WordOffer.sentenceFixed(beforeSentence, afterSentence, written, "", "");
                 start = -1;
                 written = "";
                 SegmentStrip.onSentenceClosed();
+            } else if (nonJapanese) {
+                SegmentStrip.closeIfOpen();
             }
             expected.clear();
             return cs;
@@ -417,13 +425,18 @@ public final class SoftCommit extends InputConnectionWrapper {
         synchronized (LOCK) {
             d("setComposingText '" + text + "' " + newCursorPosition + " start=" + start
                 + " written='" + written + "' sel=" + selStart + " native=" + native_);
-            if (passThroughInline()) {
+            boolean nonJapanese = SegmentStrip.isNonJapaneseSubtype();
+            if (passThroughInline() || nonJapanese) {
                 if (start >= 0) {
+                    if (beforeSentence != null) WordOffer.sentenceFixed(beforeSentence, afterSentence, written, "", "");
                     start = -1;
                     written = "";
                     expected.clear();
                     SegmentStrip.onSentenceClosed();
+                } else if (nonJapanese) {
+                    SegmentStrip.closeIfOpen();
                 }
+                if (nonJapanese) native_ = false;
                 return super.setComposingText(text, newCursorPosition);
             }
             if (WordOffer.capturing()) {
@@ -513,17 +526,21 @@ public final class SoftCommit extends InputConnectionWrapper {
     public boolean commitText(CharSequence text, int newCursorPosition) {
         synchronized (LOCK) {
             d("commitText '" + text + "' start=" + start + " native=" + native_);
-            if (passThroughInline()) {
+            boolean nonJapanese = SegmentStrip.isNonJapaneseSubtype();
+            if (passThroughInline() || nonJapanese) {
                 if (start >= 0) {
+                    if (beforeSentence != null) WordOffer.sentenceFixed(beforeSentence, afterSentence, written, "", "");
                     start = -1;
                     written = "";
                     expected.clear();
                     SegmentStrip.onSentenceClosed();
+                } else if (nonJapanese) {
+                    SegmentStrip.closeIfOpen();
                 }
                 native_ = false;
                 // Gboard's own editor handles Enter and Space itself: the engine's marks for this
                 // commit are dropped here, else the next commit elsewhere would act on them
-                int out = MozkeyBridge.takeEdgeMove();
+                int out = nonJapanese ? 0 : MozkeyBridge.takeEdgeMove();
                 dropCommitMarks();
                 return super.commitText(text, out == BACKSPACE_OUT ? 0 : newCursorPosition);
             }
@@ -1033,11 +1050,64 @@ public final class SoftCommit extends InputConnectionWrapper {
 
     @Override
     public boolean performEditorAction(int action) {
-        if (WordOffer.capturing()) {
-            WordOffer.captureEnter();
-            return true;
+        synchronized (LOCK) {
+            if (WordOffer.capturing()) {
+                WordOffer.captureEnter();
+                return true;
+            }
+            if (start >= 0) {
+                if (beforeSentence != null) WordOffer.sentenceFixed(beforeSentence, afterSentence, written, "", "");
+                if (waiting()) sentenceLeft();
+                start = -1;
+                written = "";
+                expected.clear();
+                native_ = false;
+                SegmentStrip.onSentenceClosed();
+                refreshMeltypeContext();
+            } else {
+                native_ = false;
+                SegmentStrip.closeIfOpen();
+            }
+            return super.performEditorAction(action);
         }
-        return super.performEditorAction(action);
+    }
+
+    /** Called when Gboard switches to a non-Japanese subtype (e.g. Korean) without committing. */
+    static void onNonJapaneseSubtype() {
+        synchronized (LOCK) {
+            SoftCommit sc = current;
+            if (sc != null) sc.closeOpenSentenceLocked(false);
+            else SegmentStrip.closeIfOpen();
+        }
+        DubeolsikOverlay.resetEngine();
+    }
+
+    /** Called when the keyboard window hides (e.g. app search/send button dismissed the IME). */
+    static void onKeyboardHidden() {
+        synchronized (LOCK) {
+            SoftCommit sc = current;
+            if (sc != null) sc.closeOpenSentenceLocked(true);
+            else SegmentStrip.closeIfOpen();
+        }
+        DubeolsikOverlay.resetEngine();
+    }
+
+    // Runs under LOCK.
+    private void closeOpenSentenceLocked(boolean notifyWordOffer) {
+        if (start >= 0) {
+            if (notifyWordOffer && beforeSentence != null) {
+                WordOffer.sentenceFixed(beforeSentence, afterSentence, written, "", "");
+            }
+            if (waiting()) sentenceLeft();
+            start = -1;
+            written = "";
+            expected.clear();
+            native_ = false;
+            SegmentStrip.onSentenceClosed();
+        } else {
+            native_ = false;
+            SegmentStrip.closeIfOpen();
+        }
     }
 
     static boolean inPasswordField() {
@@ -1138,9 +1208,13 @@ public final class SoftCommit extends InputConnectionWrapper {
             }
             if (native_) {
                 native_ = false;
+                SegmentStrip.closeIfOpen();
                 return super.finishComposingText();
             }
-            if (start < 0) return super.finishComposingText();
+            if (start < 0) {
+                if (SegmentStrip.isNonJapaneseSubtype()) SegmentStrip.closeIfOpen();
+                return super.finishComposingText();
+            }
             if (beforeSentence != null) WordOffer.sentenceFixed(beforeSentence, afterSentence, written, "", "");
             // The text is already committed; just forget the sentence.
             SegmentStrip.onSentenceClosed();
@@ -1194,10 +1268,16 @@ public final class SoftCommit extends InputConnectionWrapper {
     public boolean setComposingRegion(int s, int e) {
         synchronized (LOCK) {
             if (WordOffer.capturing()) return true;
+            boolean hadSentence = start >= 0;
+            if (hadSentence && beforeSentence != null) {
+                WordOffer.sentenceFixed(beforeSentence, afterSentence, written, "", "");
+            }
             start = -1;
             written = "";
             expected.clear();
             native_ = true;
+            if (hadSentence) SegmentStrip.onSentenceClosed();
+            else SegmentStrip.closeIfOpen();
             return super.setComposingRegion(s, e);
         }
     }
@@ -1207,13 +1287,18 @@ public final class SoftCommit extends InputConnectionWrapper {
     public boolean setComposingText(CharSequence text, int newCursorPosition,
                                     android.view.inputmethod.TextAttribute attr) {
         synchronized (LOCK) {
-            if ((native_ && !WordOffer.capturing()) || passThroughInline()) {
-                if (passThroughInline() && start >= 0) {
+            boolean nonJapanese = SegmentStrip.isNonJapaneseSubtype();
+            if ((native_ && !WordOffer.capturing()) || passThroughInline() || nonJapanese) {
+                if ((passThroughInline() || nonJapanese) && start >= 0) {
+                    if (beforeSentence != null) WordOffer.sentenceFixed(beforeSentence, afterSentence, written, "", "");
                     start = -1;
                     written = "";
                     expected.clear();
                     SegmentStrip.onSentenceClosed();
+                } else if (nonJapanese) {
+                    SegmentStrip.closeIfOpen();
                 }
+                if (nonJapanese) native_ = false;
                 return super.setComposingText(text, newCursorPosition, attr);
             }
         }

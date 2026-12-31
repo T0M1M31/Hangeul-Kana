@@ -118,6 +118,7 @@ final class Glide {
         protected void onWindowVisibilityChanged(int visibility) {
             super.onWindowVisibilityChanged(visibility);
             TutorialNotice.window(visibility == VISIBLE);
+            if (visibility != VISIBLE) SoftCommit.onKeyboardHidden();
         }
 
         @Override
