@@ -287,6 +287,26 @@ final class DubeolsikTable {
         return "a".equals(seq) || "d".equals(seq) || "s".equals(seq) || "t".equals(seq);
     }
 
+    enum Mode {
+        DUBEOLSIK, FULLWIDTH_UPPER, FULLWIDTH_LOWER;
+
+        Mode next() {
+            switch (this) {
+                case DUBEOLSIK: return FULLWIDTH_UPPER;
+                case FULLWIDTH_UPPER: return FULLWIDTH_LOWER;
+                default: return DUBEOLSIK;
+            }
+        }
+    }
+
+    /** The full-width key legend is also the exact literal sent to the editor. */
+    static String labelFor(char qwertyLower, Mode mode) {
+        if (mode == Mode.DUBEOLSIK) return labelFor(qwertyLower);
+        if (qwertyLower < 'a' || qwertyLower > 'z') return null;
+        char base = mode == Mode.FULLWIDTH_UPPER ? '\uFF21' : '\uFF41';
+        return String.valueOf((char) (base + qwertyLower - 'a'));
+    }
+
     /** Returns the Hangul 2-beolsik display label for ASCII letter {@code 'a'..'z'}, or null. */
     static String labelFor(char qwertyLower) {
         if (qwertyLower >= 'a' && qwertyLower <= 'z') {

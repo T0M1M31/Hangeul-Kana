@@ -21,6 +21,7 @@ import android.view.inputmethod.InputConnection;
 import android.widget.FrameLayout;
 import android.widget.PopupWindow;
 import android.widget.TextView;
+import dev.mozkey.bridge.DubeolsikTable.Mode;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -46,7 +47,8 @@ import java.util.WeakHashMap;
  * - Hides the 10th middle-row {@code ー} key and centers {@code a..l} (9 keys) under {@code q..p}
  *   so the middle row matches Korean 2-beolsik geometry. Standalone {@code ㅡ} ({@code m}) injects
  *   {@code ー} through the hidden {@code ー} key (or falls back to direct commitText if absent).
- * - Converts key taps via {@link DubeolsikEngine} into serialized synthetic romaji taps through
+ * - Shift cycles between kana, full-width uppercase and full-width lowercase on the same keys.
+ * - In kana mode converts key taps via {@link DubeolsikEngine} into serialized synthetic romaji taps through
  *   {@link Glide#injectTaps}, with a brief settle gap after upgrade Backspaces so async/WebView
  *   editors (such as OpenMausBot) do not lose the replacement character on the first letter.
  *
@@ -82,6 +84,9 @@ final class DubeolsikOverlay {
     private static RectF hiddenDashRect;
     private static RectF dashTapRect;
     private static RectF backspace;
+    private static RectF shiftKey;
+    private static Mode inputMode = Mode.DUBEOLSIK;
+    private static final LiteralCommit literals = new LiteralCommit(false);
 
     // Active touch pointers on the 26 letter keys (pointerId -> lowercase qwerty letter).
     private static final Map<Integer, Character> downKeys = new HashMap<>();
@@ -216,6 +221,8 @@ final class DubeolsikOverlay {
      * wiped by a late sentence-close callback.
      */
     static void onSentenceClosed() {
+        // The close can arrive on a worker, inside SoftCommit's batch edit.
+        if (literals.waiting()) main.post(literals::flushIfReady);
         if (Glide.isInjecting() || upgradeInFlight) return;
         if (!engine.pendingBuf().isEmpty() && engine.pendingEmitted().isEmpty()) return;
         engine.reset();
@@ -242,6 +249,9 @@ final class DubeolsikOverlay {
         keys.clear();
         anchors.clear();
         backspace = null;
+        shiftKey = null;
+        inputMode = Mode.DUBEOLSIK;
+        literals.cancel();
         downKeys.clear();
         downOrder.clear();
         swallowPointers.clear();
@@ -316,7 +326,7 @@ final class DubeolsikOverlay {
 
     private static boolean eligible() {
         if (!enabled || frame == null || gboard == null || !frame.isAttachedToWindow()) return false;
-        if (FitKeyboard.active()
+        if (frame.getWindowVisibility() != View.VISIBLE || FitKeyboard.active()
                 || SoftCommit.inPasswordField()
                 || SegmentStrip.isInlineEditorActive()
                 || SegmentStrip.shiftEnglish()
@@ -396,6 +406,7 @@ final class DubeolsikOverlay {
         Map<Character, RectF> map = new HashMap<>();
         Map<Character, View> views = new HashMap<>();
         RectF bs = null;
+        RectF shift = null;
         List<RectF> rects = new ArrayList<>();
         Map<RectF, String> names = new IdentityHashMap<>();
         Map<RectF, View> rectToView = new IdentityHashMap<>();
@@ -424,6 +435,8 @@ final class DubeolsikOverlay {
             } else if (l.equals("ー") || l.equals("-") || l.contains("長音")) {
                 map.put('-', r);
                 views.put('-', v);
+            } else if (isShiftLabel(l)) {
+                shift = r;
             } else if (l.contains("削除") || l.contains("삭제") || l.contains("delete") || l.contains("backspace")) {
                 bs = r;
             }
@@ -452,6 +465,14 @@ final class DubeolsikOverlay {
         }
         if (letterCount < 26) return false;
         if (bs == null) bs = rowEnd(rects, map.get('m'));
+        // Some accessible letter labels also contain 大文字 (e.g. "大文字 m").
+        RectF z = map.get('z');
+        if (shift == null || shift.centerX() >= z.left
+                || Math.abs(shift.centerY() - z.centerY()) >= z.height() / 2) {
+            shift = rowStart(rects, z);
+        }
+        boolean shiftMoved = shift == null ? shiftKey != null : !shift.equals(shiftKey);
+        shiftKey = shift;
 
         // Align middle row (a..l) to 9 centered keys by hiding the 10th `ー` key if present.
         applyMiddleRowAlignment(map, views);
@@ -489,7 +510,7 @@ final class DubeolsikOverlay {
         }
         restoreHiddenTextViews(nextHidden);
 
-        boolean changed = anchors.size() != nextAnchors.size();
+        boolean changed = shiftMoved || anchors.size() != nextAnchors.size();
         if (!changed) {
             for (Map.Entry<Character, LabelAnchor> e : nextAnchors.entrySet()) {
                 LabelAnchor prev = anchors.get(e.getKey());
@@ -685,6 +706,23 @@ final class DubeolsikOverlay {
         }
     }
 
+    // label() prefers the key's content description. The scanner normalizes it to lowercase.
+    static boolean isShiftLabel(String label) {
+        return label.contains("shift") || label.contains("シフト") || label.contains("大文字")
+            || label.contains("시프트") || label.contains("대문자") || label.equals("⇧");
+    }
+
+    /** Nearest key to the left of z, including keys with touching edges. */
+    static RectF rowStart(List<RectF> rects, RectF z) {
+        if (z == null) return null;
+        RectF best = null;
+        for (RectF r : rects) {
+            if (Math.abs(r.centerY() - z.centerY()) < z.height() / 2 && r.right <= z.left + 1f
+                    && (best == null || r.right > best.right)) best = r;
+        }
+        return best;
+    }
+
     private static RectF rowEnd(List<RectF> rects, RectF m) {
         if (m == null) return null;
         RectF best = null;
@@ -700,7 +738,7 @@ final class DubeolsikOverlay {
     // ------------------------------------------------------------------ touch handling
 
     /**
-     * Intercepts touches on the 26 letter keys (and absorbed Backspace/margin taps) when active.
+     * Intercepts Shift, the 26 letter keys and absorbed Backspace/margin taps when active.
      * Returns true if this touch was consumed by the 2-beolsik overlay.
      */
     static boolean onTouch(MotionEvent ev) {
@@ -773,23 +811,27 @@ final class DubeolsikOverlay {
     }
 
     private static boolean handlePointerDown(int pid, float x, float y) {
+        // A Space or Backspace can land after submit but before its posted callback.
+        literals.flushIfReady();
         if (SegmentStrip.onStrip(x, y)) {
             flushPendingConsonant();
             return false;
         }
 
+        if (shiftKey != null && shiftKey.contains(x, y)) {
+            // Finish older fingers in their original mode before changing the key legends.
+            if (inputMode == Mode.DUBEOLSIK) flushPendingConsonant();
+            else flushPendingRollover();
+            inputMode = inputMode.next();
+            swallowPointers.add(pid);
+            if (overlay != null) overlay.invalidate();
+            return true;
+        }
+
         char letter = letterAt(x, y);
         if (letter != 0) {
             // Two-thumb roll-over: commit earlier still-held letter keys in press order.
-            if (!downOrder.isEmpty()) {
-                List<Integer> earlier = new ArrayList<>(downOrder);
-                downOrder.clear();
-                for (Integer prevId : earlier) {
-                    Character prevChar = downKeys.remove(prevId);
-                    swallowPointers.add(prevId);
-                    if (prevChar != null) fireKey(prevChar);
-                }
-            }
+            flushPendingRollover();
             downKeys.put(pid, letter);
             downOrder.add(pid);
             if (overlay != null) overlay.invalidate();
@@ -799,6 +841,7 @@ final class DubeolsikOverlay {
         // Backspace: cancel unemitted consonant (including held d/s/t) silently; otherwise flush & pass.
         if (backspace != null && backspace.contains(x, y)) {
             flushPendingRollover();
+            if (inputMode != Mode.DUBEOLSIK) return false;
             flushQueueNow();
             DubeolsikEngine.Action act = engine.backspace();
             syncPreviewPopup();
@@ -816,7 +859,7 @@ final class DubeolsikOverlay {
             return true;
         }
 
-        // Any other key (Space, Enter, あa, ?123, punctuation, globe, Shift, candidate bar):
+        // Any other key (Space, Enter, あa, ?123, punctuation, globe, candidate bar):
         // flush any held d/s/t (`ん`/`っ`) + queued taps synchronously BEFORE Gboard sees this touch.
         flushPendingConsonant();
         stale = true;
@@ -865,6 +908,10 @@ final class DubeolsikOverlay {
     }
 
     private static void fireKey(char letter) {
+        if (inputMode != Mode.DUBEOLSIK) {
+            commitDirectText(DubeolsikTable.labelFor(letter, inputMode));
+            return;
+        }
         DubeolsikEngine.Action act = engine.feedKey(letter);
         enqueueAction(act);
         syncPreviewPopup();
@@ -1015,9 +1062,7 @@ final class DubeolsikOverlay {
 
     private static void commitDirectText(String text) {
         InputMethodService ims = SegmentStrip.service();
-        if (ims == null) return;
-        InputConnection ic = ims.getCurrentInputConnection();
-        if (ic != null) ic.commitText(text, 1);
+        if (ims != null) literals.insert(ims, text);
     }
 
     private static RectF tapRectFor(char rc) {
@@ -1259,11 +1304,9 @@ final class DubeolsikOverlay {
         @Override
         protected void onWindowVisibilityChanged(int visibility) {
             super.onWindowVisibilityChanged(visibility);
-            if (visibility != VISIBLE) {
-                dismissPreviewPopup();
-            } else if (active && engine.deferredSingleKey() != 0) {
-                main.post(DubeolsikOverlay::syncPreviewPopup);
-            }
+            if (this != overlay) return;
+            if (visibility != VISIBLE) deactivate();
+            stale = true;
         }
 
         @Override
@@ -1285,11 +1328,19 @@ final class DubeolsikOverlay {
             float barHalfW = dp(7f);
             float barH = dp(2.5f);
 
+            if (inputMode != Mode.DUBEOLSIK && shiftKey != null) {
+                float cx = shiftKey.centerX();
+                float bottom = shiftKey.bottom - dp(7f);
+                scratch.set(cx - barHalfW, bottom - barH, cx + barHalfW, bottom);
+                pressPaint.setColor(accent);
+                canvas.drawRoundRect(scratch, barH * 0.5f, barH * 0.5f, pressPaint);
+            }
+
             for (Map.Entry<Character, LabelAnchor> e : anchors.entrySet()) {
                 char c = e.getKey();
                 LabelAnchor a = e.getValue();
-                String jamo = DubeolsikTable.labelFor(c);
-                if (jamo == null) continue;
+                String legend = DubeolsikTable.labelFor(c, inputMode);
+                if (legend == null) continue;
 
                 // Fallback fill only when Gboard's primary TextView could not be hidden directly.
                 if (!a.hidTextView) {
@@ -1299,7 +1350,7 @@ final class DubeolsikOverlay {
                     canvas.drawRoundRect(scratch, corner, corner, bgPaint);
                 }
 
-                // Subtle press feedback on the actually touched Korean key.
+                // Subtle press feedback on the actually touched key.
                 if (downKeys.containsValue(c)) {
                     scratch.set(a.keyRect.left + insetX, a.keyRect.top + insetY,
                         a.keyRect.right - insetX, a.keyRect.bottom - insetY);
@@ -1313,7 +1364,7 @@ final class DubeolsikOverlay {
                 textPaint.setTextSize(a.textSize * 0.92f);
                 Paint.FontMetrics fm = textPaint.getFontMetrics();
                 float baseline = a.cy - (fm.ascent + fm.descent) * 0.5f;
-                canvas.drawText(jamo, a.cx, baseline, textPaint);
+                canvas.drawText(legend, a.cx, baseline, textPaint);
 
                 // Subtle bottom accent bar while a/d/s/t (`ん`/`っ`) is held in buffer.
                 if (c == pendingDeferred) {

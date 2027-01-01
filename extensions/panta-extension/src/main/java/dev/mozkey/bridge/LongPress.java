@@ -18,7 +18,6 @@ import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.inputmethod.InputConnection;
 import android.widget.PopupWindow;
 import android.widget.TextView;
 import java.util.ArrayList;
@@ -503,63 +502,7 @@ final class LongPress {
 
     private static void submitThenCommit(String text, boolean inside) {
         InputMethodService ims = SegmentStrip.service();
-        if (ims == null) return;
-        if (SoftCommit.sentenceOpen()) {
-            MozkeyBridge.requestSubmit(true);
-            if (SoftCommit.pokeCursor(ims, 0)) {
-                MozkeyBridge.trace("longpress: sentence fixed first");
-                long now = SystemClock.uptimeMillis();
-                commitAfterSubmit(text, inside, now, now + SUBMIT_WAIT_MS);
-                return;
-            }
-            MozkeyBridge.requestSubmit(false);
-        }
-        commit(text, inside);
-    }
-
-    private static final int SUBMIT_WAIT_MS = 600;
-    private static final int SUBMIT_BUSY_MS = 2000;
-
-    /** [until]: how long the sentence may still be open; longer while the engine is at work. */
-    private static void commitAfterSubmit(String text, boolean inside, long since, long until) {
-        main.postDelayed(() -> {
-            if (SoftCommit.sentenceOpen()) {
-                long now = SystemClock.uptimeMillis();
-                long end = MozkeyBridge.pokeState() < 0
-                    ? Math.min(since + SUBMIT_BUSY_MS, Math.max(until, now + 150)) : until;
-                if (now < end) {
-                    commitAfterSubmit(text, inside, since, end);
-                    return;
-                }
-                // Typed now, the text would take the sentence's place. The request must not wait
-                // on either: the user's next tap would fix the sentence.
-                MozkeyBridge.trace("longpress: the sentence stays open, nothing typed");
-                MozkeyBridge.requestSubmit(false);
-                return;
-            }
-            commit(text, inside);
-        }, 16);
-    }
-
-    private static void commit(String text, boolean inside) {
-        InputMethodService ims = SegmentStrip.service();
-        InputConnection ic = ims != null ? ims.getCurrentInputConnection() : null;
-        if (ic == null) return;
-        MozkeyBridge.trace("longpress commit " + text.length() + " chars" + (inside ? ", cursor inside" : ""));
-        // a mark left from an earlier commit (Enter in Gboard's search box) must not act on this
-        SoftCommit.dropCommitMarks();
-        ic.beginBatchEdit();
-        // Gboard's own composing text would be replaced by the slot's: it is fixed as shown first.
-        if (InputMode.simple()) ic.finishComposingText();
-        if (inside) {
-            // the opening bracket, then the closing one with the cursor left before it
-            int split = text.offsetByCodePoints(0, 1);
-            ic.commitText(text.substring(0, split), 1);
-            ic.commitText(text.substring(split), 0);
-        } else {
-            ic.commitText(text, 1);
-        }
-        ic.endBatchEdit();
+        if (ims != null) new LiteralCommit(inside).insert(ims, text);
     }
 
     // ------------------------------------------------------------------ placement

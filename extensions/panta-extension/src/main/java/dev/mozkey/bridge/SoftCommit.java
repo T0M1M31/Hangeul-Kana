@@ -917,6 +917,33 @@ public final class SoftCommit extends InputConnectionWrapper {
         return half ? " " : "\u3000";
     }
 
+    /**
+     * Final step of a literal insertion. Keep the check and commit under the same lock:
+     * a composing update between them would make commitText replace the whole sentence.
+     */
+    static boolean commitLiteral(InputConnection ic, String text, boolean inside) {
+        synchronized (LOCK) {
+            if (ic == null || sentenceOpen() || (ic instanceof SoftCommit && ic != current)) return false;
+            dropCommitMarks();
+            ic.beginBatchEdit();
+            try {
+                // Stock composing text (simple mode or native reconversion) must survive too.
+                if (InputMode.simple() || (ic == current && current.native_)) {
+                    ic.finishComposingText();
+                }
+                if (inside) {
+                    int split = text.offsetByCodePoints(0, 1);
+                    boolean opened = ic.commitText(text.substring(0, split), 1);
+                    boolean closed = ic.commitText(text.substring(split), 0);
+                    return opened && closed;
+                }
+                return ic.commitText(text, 1);
+            } finally {
+                ic.endBatchEdit();
+            }
+        }
+    }
+
     /** A sentence is open in the editor (soft-committed, still Mozkey's). */
     static boolean sentenceOpen() {
         synchronized (LOCK) {
